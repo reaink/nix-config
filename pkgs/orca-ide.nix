@@ -1,39 +1,75 @@
 {
   lib,
+  stdenv,
   stdenvNoCC,
   fetchurl,
-  appimageTools,
   unzip,
+  autoPatchelfHook,
+  dpkg,
+  gobject-introspection,
+  wrapGAppsHook3,
+  at-spi2-core,
+  bashNonInteractive,
+  coreutils,
+  electron_43,
+  gdk-pixbuf,
+  git,
+  glib,
+  gtk3,
+  libayatana-appindicator,
+  libnotify,
+  libsecret,
+  openssh,
+  pango,
+  python3,
+  vulkan-loader,
+  wayland,
+  which,
+  wl-clipboard,
+  xclip,
+  xdg-utils,
+  xdotool,
+  xvfb,
 }:
 
 let
   pname = "orca-ide";
-  version = "1.4.278"; # Updated by update-hashes.sh (orca-ide)
+  version = "1.4.281"; # Updated by update-hashes.sh (orca-ide)
+
   assets = {
-    x86_64-linux = {
-      name = "orca-linux.AppImage";
-      sha256 = "3e2d25bb9768398e54296b1b36134db3c96574a2d4831d50343d0b1e895d380d"; # Updated by update-hashes.sh (orca-ide x86_64-linux)
-    };
     aarch64-darwin = {
       name = "Orca-${version}-arm64-mac.zip";
-      sha256 = "d832885a97a7f58bf27917ca42404d0b98c835062f92d5502c94ab7278c7ba08"; # Updated by update-hashes.sh (orca-ide aarch64-darwin)
+      sha256 = "e9a746491f6d26914c5d0b60a889162645e51fe437e6600e3de39081b29bd968"; # Updated by update-hashes.sh (orca-ide aarch64-darwin)
+    };
+    x86_64-linux = {
+      name = "orca-ide_${version}_amd64.deb";
+      sha256 = "5155625ba9320909b43092e764c5e0b7fd6d2f175b55d1b458590e5bd116742d"; # Updated by update-hashes.sh (orca-ide x86_64-linux)
     };
   };
-  asset = assets.${stdenvNoCC.hostPlatform.system};
+
+  inherit (stdenvNoCC.hostPlatform) isDarwin system;
+  asset = assets.${system} or (throw "orca-ide: unsupported platform ${system}");
+
   src = fetchurl {
     url = "https://github.com/stablyai/orca/releases/download/v${version}/${asset.name}";
     inherit (asset) sha256;
   };
+
   meta = {
-    description = "Desktop workspace for running coding agents in parallel";
-    homepage = "https://github.com/stablyai/orca";
-    license = lib.licenses.mit;
-    mainProgram = pname;
+    description = "IDE for running coding agents in parallel git worktrees";
+    homepage = "https://onorca.dev";
+    changelog = "https://github.com/stablyai/orca/releases/tag/v${version}";
+    # Orca itself is MIT; the bundled @anthropic-ai/claude-agent-sdk is proprietary.
+    license = with lib.licenses; [
+      mit
+      unfree
+    ];
+    mainProgram = "orca-ide";
     platforms = builtins.attrNames assets;
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   };
 in
-if stdenvNoCC.hostPlatform.isDarwin then
+if isDarwin then
   stdenvNoCC.mkDerivation {
     inherit
       pname
@@ -41,32 +77,133 @@ if stdenvNoCC.hostPlatform.isDarwin then
       src
       meta
       ;
-    nativeBuildInputs = [ unzip ];
+
     sourceRoot = ".";
+    # Orca.app ships signed and notarized; rewriting anything inside the bundle
+    # invalidates the signature and macOS refuses to launch it.
     dontFixup = true;
+
+    nativeBuildInputs = [ unzip ];
+
     installPhase = ''
       runHook preInstall
+
       mkdir -p "$out/Applications" "$out/bin"
-      cp -R Orca.app "$out/Applications/"
-      ln -s "$out/Applications/Orca.app/Contents/MacOS/Orca" "$out/bin/orca-ide"
+      cp -a Orca.app "$out/Applications/"
+      ln -s "$out/Applications/Orca.app/Contents/Resources/bin/orca" "$out/bin/orca-ide"
+      ln -s "$out/Applications/Orca.app/Contents/Resources/bin/orca" "$out/bin/orca"
+
       runHook postInstall
     '';
   }
 else
   let
-    appimageContents = appimageTools.extract { inherit pname version src; };
+    electron = electron_43;
+    computerUsePython = python3.withPackages (ps: [ ps.pygobject3 ]);
   in
-  appimageTools.wrapType2 {
+  stdenv.mkDerivation {
     inherit
       pname
       version
       src
       meta
       ;
-    extraInstallCommands = ''
-      install -Dm644 ${appimageContents}/orca-ide.desktop "$out/share/applications/orca-ide.desktop"
+
+    strictDeps = true;
+    __structuredAttrs = true;
+
+    nativeBuildInputs = [
+      autoPatchelfHook
+      dpkg
+      gobject-introspection
+      wrapGAppsHook3
+    ];
+
+    buildInputs = [
+      at-spi2-core
+      bashNonInteractive
+      gdk-pixbuf
+      glib
+      gtk3
+      pango
+      stdenv.cc.cc.lib
+      vulkan-loader
+    ];
+
+    runtimeDependencies = [
+      gtk3
+      libayatana-appindicator
+      libnotify
+      libsecret
+      wayland
+    ];
+
+    # Leave the copied nixpkgs Electron and resources/orcad-template (verified by
+    # sha256 when Orca deploys its daemon over SSH) untouched during fixup.
+    dontAutoPatchelf = true;
+    dontPatchELF = true;
+    dontPatchShebangs = true;
+    dontStrip = true;
+    dontWrapGApps = true;
+
+    installPhase = ''
+      runHook preInstall
+
+      mkdir -p "$out/lib"
+      cp -r ${electron.dist} "$out/lib/orca-ide"
+      chmod -R u+w "$out/lib/orca-ide"
+      mv "$out/lib/orca-ide/electron" "$out/lib/orca-ide/orca-ide"
+      rm -r "$out/lib/orca-ide/resources"
+      cp -r opt/Orca/resources "$out/lib/orca-ide/resources"
+      rm -rf "$out/lib/orca-ide/resources/node_modules/@koromix/koffi-linux-"*/musl_*
+      cp -r usr/share "$out/share"
+
+      mkdir -p "$out/libexec/orca-ide/orcad"
+      cp opt/Orca/resources/agent-browser-linux-* "$out/libexec/orca-ide/orcad/"
+      ln -s "$out/lib/orca-ide/resources/"{orcad-template,ripgrep} "$out/libexec/orca-ide/orcad/"
+
       substituteInPlace "$out/share/applications/orca-ide.desktop" \
-        --replace-fail 'Exec=AppRun' 'Exec=orca-ide'
-      cp -r ${appimageContents}/usr/share/icons "$out/share/"
+        --replace-fail 'Exec=/opt/Orca/orca-ide' "Exec=$out/lib/orca-ide/orca-ide"
+
+      runHook postInstall
+    '';
+
+    postFixup = ''
+      autoPatchelf -- $(find "$out/lib/orca-ide/resources" -mindepth 1 -maxdepth 1 ! -name orcad-template)
+
+      patchShebangs "$out/lib/orca-ide/resources/bin/orca-ide"
+      makeWrapper "$out/lib/orca-ide/resources/bin/orca-ide" "$out/bin/orca-ide" \
+        --suffix PATH : ${lib.makeBinPath [ coreutils ]}
+
+      makeWrapper ${lib.getExe computerUsePython} "$out/libexec/orca-ide/computer-use" \
+        "''${gappsWrapperArgs[@]}" \
+        --add-flags "$out/lib/orca-ide/resources/computer-use-linux/runtime.py"
+      cat > "$out/libexec/orca-ide/computer-use.py" <<EOF
+      import os
+      import sys
+      os.execv("$out/libexec/orca-ide/computer-use", ["computer-use", *sys.argv[1:]])
+      EOF
+
+      wrapProgram "$out/lib/orca-ide/orca-ide" \
+        "''${gappsWrapperArgs[@]}" \
+        --set CHROME_DEVEL_SANDBOX "$out/lib/orca-ide/chrome-sandbox" \
+        --suffix PATH : ${
+          lib.makeBinPath [
+            computerUsePython
+            coreutils
+            git
+            glib
+            openssh
+            which
+            wl-clipboard
+            xclip
+            xdg-utils
+            xdotool
+            xvfb
+          ]
+        } \
+        --set-default ORCA_COMPUTER_DESKTOP_SCRIPT_PROVIDER_PATH "$out/libexec/orca-ide/computer-use.py" \
+        --set-default ORCA_SERVE_RUNTIME electron \
+        --set-default ORCA_ORCAD_TEMPLATE_PATH "$out/libexec/orca-ide/orcad/orcad-template"
     '';
   }

@@ -93,7 +93,7 @@ update_orca_ide() {
 
     # Validate both published digests before changing the Nix expression.
     local linux_checksum darwin_checksum
-    linux_checksum=$(echo "$release" | jq -er '.assets[] | select(.name == "orca-linux.AppImage") | .digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")')
+    linux_checksum=$(echo "$release" | jq -er --arg name "orca-ide_${latest_version}_amd64.deb" '.assets[] | select(.name == $name) | .digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")')
     darwin_checksum=$(echo "$release" | jq -er --arg name "Orca-${latest_version}-arm64-mac.zip" '.assets[] | select(.name == $name) | .digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")')
 
     local updated_package

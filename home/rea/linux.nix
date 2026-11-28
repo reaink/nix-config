@@ -72,7 +72,6 @@ in
 
       # Media and productivity GUI apps
       vlc
-      mpv
       spotify
       kdePackages.kdenlive
       scrcpy

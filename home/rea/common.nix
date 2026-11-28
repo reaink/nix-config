@@ -66,10 +66,7 @@
       claude-code
       codex
       antigravity-cli
-      pi-coding-agent
-      (pkgs.callPackage ../../pkgs/oh-my-pi.nix { })
       (pkgs.callPackage ../../pkgs/magpie.nix { })
-      github-copilot-cli
       (pkgs.callPackage ../../pkgs/orca-ide.nix { })
       herdr
       tmux
@@ -99,6 +96,7 @@
       google-chrome
       telegram-desktop
       vscode
+      mpv
 
       # Fonts
       pkgs.nerd-fonts.jetbrains-mono

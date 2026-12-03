@@ -80,8 +80,7 @@ lib.mkMerge [
     nix.daemonIOSchedClass = "idle";
   })
   (lib.optionalAttrs (isDarwin && options.nix ? daemonProcessType) {
-    # Lower nix-daemon resource priority on launchd-based systems.
-    nix.daemonProcessType = "Background";
+    nix.daemonProcessType = "Standard";
   })
   (lib.optionalAttrs isDarwin {
     # launchd discards output by default; keep it so failed GC runs are visible.

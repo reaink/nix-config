@@ -63,9 +63,6 @@
       google-cloud-sdk
       awscli2
       ngrok
-      claude-code
-      codex
-      antigravity-cli
       (pkgs.callPackage ../../pkgs/magpie.nix { })
       (pkgs.callPackage ../../pkgs/orca-ide.nix { })
       herdr
@@ -174,13 +171,11 @@
       # Claude Code account profiles
       cc = "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR claude --dangerously-skip-permissions";
       cc2 = "env -u CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_CONFIG_DIR=$HOME/.claude-2 claude --dangerously-skip-permissions";
-      claudetg = "claude --channels plugin:telegram@claude-plugins-official";
 
       # Flake operations
       flake-update = "nix flake update --flake ~/nix-config";
       flake-check = "nix flake check ~/nix-config";
       update = "nix flake update --flake ~/nix-config && bash ~/nix-config/update-hashes.sh";
-      update-claude = "bash ~/nix-config/update-hashes.sh claude-code";
       update-orca = "bash ~/nix-config/update-hashes.sh orca-ide";
     };
 

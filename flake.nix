@@ -18,6 +18,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Unified launcher and version pin for coding-agent CLIs.
+    agent-distro = {
+      url = "github:juspay/agent-distro";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # SOPS for secrets management
     sops-nix = {
       url = "github:Mic92/sops-nix";

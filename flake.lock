@@ -1,5 +1,25 @@
 {
   "nodes": {
+    "agent-distro": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796335395,
+        "narHash": "sha256-/beInkCaJvHrbtrKF3ZXl9NFPJlW3OS0N34yhTXlAgw=",
+        "owner": "juspay",
+        "repo": "agent-distro",
+        "rev": "58c96b51e363ef0782101c01a8a4594c4bbf9a3e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "juspay",
+        "repo": "agent-distro",
+        "type": "github"
+      }
+    },
     "astro-nvim-config": {
       "flake": false,
       "locked": {
@@ -189,6 +209,7 @@
     },
     "root": {
       "inputs": {
+        "agent-distro": "agent-distro",
         "astro-nvim-config": "astro-nvim-config",
         "catppuccin": "catppuccin",
         "home-manager": "home-manager",

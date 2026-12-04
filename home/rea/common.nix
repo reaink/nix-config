@@ -63,6 +63,7 @@
       google-cloud-sdk
       awscli2
       ngrok
+      inputs.agent-distro.packages.${pkgs.stdenv.hostPlatform.system}.default
       (pkgs.callPackage ../../pkgs/magpie.nix { })
       (pkgs.callPackage ../../pkgs/orca-ide.nix { })
       herdr

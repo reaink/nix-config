@@ -23,7 +23,7 @@ let
     };
   };
   inherit (stdenvNoCC.hostPlatform) isDarwin isLinux system;
-  asset = assets.${system};
+  asset = assets.${system} or (throw "Unsupported system: ${system}");
 in
 stdenvNoCC.mkDerivation {
   pname = "cua-driver";

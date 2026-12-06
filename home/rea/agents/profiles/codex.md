@@ -29,6 +29,10 @@ After completing any milestone — and before expanding into a new phase of subs
 - For larger changes, make the surface inventory mechanically where possible with `rg`, repository metadata, dependency references, and focused test discovery.
 - Keep the acceptance criteria explicit and verifiable. Distinguish required closure from optional backlog.
 
+## Editing Tools
+
+- Use `apply_patch` for manual file edits.
+
 ## Delegation and Parallelism
 
 The main agent remains accountable for the result and should continue useful local work while delegated tasks run.

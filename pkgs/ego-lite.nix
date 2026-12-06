@@ -3,6 +3,7 @@
   stdenvNoCC,
   fetchurl,
   _7zz,
+  python3,
 }:
 
 let
@@ -17,7 +18,8 @@ let
       hash = "sha256-Nl2jqiEXDIvoA1o+Xxlf14j465PO4EzisJrDd4/AAM4=";
     };
   };
-  asset = assets.${stdenvNoCC.hostPlatform.system};
+  inherit (stdenvNoCC.hostPlatform) system;
+  asset = assets.${system} or (throw "Unsupported system: ${system}");
 in
 stdenvNoCC.mkDerivation {
   pname = "ego-lite";
@@ -29,7 +31,10 @@ stdenvNoCC.mkDerivation {
     inherit (asset) hash;
   };
 
-  nativeBuildInputs = [ _7zz ];
+  nativeBuildInputs = [
+    _7zz
+    python3
+  ];
   dontUnpack = true;
   dontFixup = true;
 
@@ -41,7 +46,15 @@ stdenvNoCC.mkDerivation {
     mkdir -p "$out/Applications" "$out/bin"
     cp -a 'ego lite/ego lite.app' "$out/Applications/"
     bundle="$out/Applications/ego lite.app"
-    test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "${version}"
+    python3 - "$bundle/Contents/Info.plist" "${version}" <<'PY'
+    import plistlib
+    import sys
+
+    with open(sys.argv[1], "rb") as plist_file:
+        actual_version = plistlib.load(plist_file)["CFBundleShortVersionString"]
+    if actual_version != sys.argv[2]:
+        raise SystemExit(f"Expected bundle version {sys.argv[2]}, found {actual_version}")
+    PY
     helper="$bundle/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser"
     test -x "$helper"
     # First use requires the user to complete onboarding in the GUI.

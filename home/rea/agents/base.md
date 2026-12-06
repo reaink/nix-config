@@ -28,7 +28,7 @@ Verify drift-prone environment facts with current commands or authoritative sour
 ## Editing and Git Safety
 
 - Preserve dirty worktrees and unrelated edits. Work around them or ask when overlap cannot be resolved safely.
-- Use `apply_patch` for manual file edits. Use formatters only for mechanical rewrites.
+- Use formatters only for mechanical rewrites.
 - Stage or commit only when requested or required by an explicitly authorized workflow.
 - Stage explicit paths; do not use broad staging such as `git add -A` in a mixed worktree.
 - Do not rewrite history, discard changes, delete broad targets, or perform destructive cleanup without clear authorization and exact resolved targets.

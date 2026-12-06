@@ -7,7 +7,7 @@
 }:
 
 {
-  imports = [ ];
+  imports = [ ./agents.nix ];
 
   catppuccin = {
     enable = true;

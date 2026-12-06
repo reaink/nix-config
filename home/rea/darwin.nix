@@ -29,6 +29,8 @@
 
     # macOS-specific packages (can be added as needed)
     home.packages = with pkgs; [
+      (callPackage ../../pkgs/ego-lite.nix { })
+      (callPackage ../../pkgs/cua-driver.nix { })
       pokemon-colorscripts-mac
       coreutils
       vlc-bin

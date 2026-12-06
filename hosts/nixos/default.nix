@@ -12,6 +12,7 @@
     ./configuration.nix
     ./hardware-configuration.nix
     ./sunshine.nix
+    ./cua-driver.nix
 
     # Shared modules
     ../../modules/nix-settings.nix

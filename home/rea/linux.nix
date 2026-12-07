@@ -71,7 +71,6 @@ in
       libayatana-appindicator
 
       # Media and productivity GUI apps
-      vlc
       spotify
       kdePackages.kdenlive
       scrcpy
@@ -157,14 +156,6 @@ in
       winetricks
       wineWow64Packages.full
 
-      # Media capture
-      (wrapOBS {
-        plugins = with obs-studio-plugins; [
-          obs-vaapi
-          obs-vkcapture
-          obs-pipewire-audio-capture
-        ];
-      })
       splayer-next
 
       # Remote desktop

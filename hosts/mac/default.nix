@@ -75,6 +75,12 @@
   # Primary user for system-wide activation (required by nix-darwin migration)
   system.primaryUser = "rea";
 
+  # GUI apps launched by launchd do not inherit the login shell's Nix PATH.
+  launchd.user.envVariables.PATH = lib.replaceStrings
+    [ "$HOME" "$USER" ]
+    [ config.users.users.${config.system.primaryUser}.home config.system.primaryUser ]
+    config.environment.systemPath;
+
   # UU Remote's official pkg installs privileged helpers and launchd services.
   # Enable the cask after installing Homebrew on this host.
   homebrew = {

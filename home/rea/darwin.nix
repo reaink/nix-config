@@ -31,7 +31,6 @@
     home.packages = with pkgs; [
       pokemon-colorscripts-mac
       coreutils
-      vlc-bin
       cocoapods # Flutter iOS builds (Xcode itself comes from the App Store)
       # Docker via Colima (open-source Docker Desktop alternative)
       colima

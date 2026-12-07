@@ -64,6 +64,7 @@
       awscli2
       ngrok
       inputs.agent-distro.packages.${pkgs.stdenv.hostPlatform.system}.default
+      claude-agent-acp
       (pkgs.callPackage ../../pkgs/magpie.nix { })
       (pkgs.callPackage ../../pkgs/orca-ide.nix { })
       herdr
@@ -89,7 +90,6 @@
       ruff
 
       # Cross-platform GUI applications
-      dbeaver-bin
       postman
       google-chrome
       telegram-desktop

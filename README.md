@@ -84,7 +84,7 @@ nix-config/
 ├── secrets/                  # SOPS 加密密钥（NixOS）
 │   └── secrets.yaml
 │
-├── update-hashes.sh          # Claude Code / Orca IDE 版本和校验值更新脚本
+├── update-hashes.sh          # Orca IDE / Magpie 版本和校验值更新脚本
 │
 ├── rust-shell.nix            # Rust dev shell
 └── tauri-shell.nix           # Tauri dev shell
@@ -113,7 +113,9 @@ Tauri shell 进入后：`npm install && npm run tauri dev` 启动桌面开发，
 ### 自定义包（`overlays/`）
 - **Orca IDE** (`pkgs/orca-ide.nix`): 安装 Stably 的 AI 编程客户端，支持 Linux x86_64 和 Apple Silicon Mac
   - 运行 `./update-hashes.sh orca-ide` 或 `update-orca`，自动获取 GitHub 最新稳定版和两平台的 SHA-256
-  - `update` 同时更新 flake 和 Orca IDE，之后执行 `rebuild` 生效
+  - `update` 同时更新 flake、Orca IDE 和 Magpie，之后执行 `rebuild` 生效
+- **Magpie** (`pkgs/magpie.nix`): 安装 `yetone/magpie`，支持 Linux x86_64 和 Apple Silicon Mac
+  - 运行 `./update-hashes.sh magpie` 或 `update-magpie`，自动获取 GitHub 最新稳定版和两平台的 SRI SHA-256
 - **KeyTao App**: flake 输入跟随上游 main，`nix flake update --flake ~/nix-config` 更新上游 CI 维护的发行版本，再执行 `rebuild`
 - **UU 远程**: macOS 默认关闭 Homebrew 集成。装好 Homebrew 后，可将 `hosts/mac/default.nix` 中的 `homebrew.enable` 设为 `true`，由 nix-darwin 安装官方 `uuremote`。Linux 暂时保留现有非官方包。官方 [Linux 内测说明](https://uuyc.163.com/help/linux_test.html) 标注 Ubuntu GNOME 支持，但公开下载页尚无 Linux 安装包
 

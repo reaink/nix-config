@@ -178,6 +178,7 @@
       flake-check = "nix flake check ~/nix-config";
       update = "nix flake update --flake ~/nix-config && bash ~/nix-config/update-hashes.sh";
       update-orca = "bash ~/nix-config/update-hashes.sh orca-ide";
+      update-magpie = "bash ~/nix-config/update-hashes.sh magpie";
     };
 
     history.size = 10000;

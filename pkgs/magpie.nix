@@ -16,15 +16,15 @@
 }:
 
 let
-  version = "0.1.4525";
+  version = "0.1.6197"; # Updated by update-hashes.sh (magpie)
   assets = {
     aarch64-darwin = {
       name = "magpie-darwin-arm64.zip";
-      hash = "sha256-tY3qIDoESwdkCr+KLZOJGbJPjm9nTcn6qsQB/n47eVs=";
+      hash = "sha256-uz/cjYMRdZ+XCsTy2YH7pt4R5KSSxc53l4TO/34RVSI="; # Updated by update-hashes.sh (magpie aarch64-darwin)
     };
     x86_64-linux = {
       name = "magpie-linux-amd64";
-      hash = "sha256-j1tkZXvo8s5M7o82anO85l5sj8+5d297yJksDvCEgAU=";
+      hash = "sha256-TGu84RmIxjeU+IfZkgzVq4J2YcODzzHcZT2Cxoy1eRo="; # Updated by update-hashes.sh (magpie x86_64-linux)
     };
   };
   asset =

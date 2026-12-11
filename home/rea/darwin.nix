@@ -31,6 +31,8 @@
     home.packages = with pkgs; [
       (callPackage ../../pkgs/ego-lite.nix { })
       (callPackage ../../pkgs/cua-driver.nix { })
+      (callPackage ../../pkgs/zcode-desktop.nix { })
+      (callPackage ../../pkgs/zcode-cli.nix { })
       pokemon-colorscripts-mac
       coreutils
       cocoapods # Flutter iOS builds (Xcode itself comes from the App Store)

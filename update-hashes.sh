@@ -7,6 +7,7 @@
 # TARGET:
 #   all          Update everything (default)
 #   orca-ide     Update Orca IDE version and per-platform binary checksums
+#   zcode-desktop Update ZCode Desktop version and checksum
 #   magpie       Update Magpie version and per-platform binary hashes
 #
 set -euo pipefail
@@ -24,9 +25,9 @@ TARGET="all"
 
 for arg in "$@"; do
     case "$arg" in
-        all|orca-ide|magpie) TARGET="$arg" ;;
+        all|orca-ide|zcode-desktop|magpie) TARGET="$arg" ;;
         -h|--help)
-            sed -n '4,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+            sed -n '4,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
             exit 0
             ;;
         *) echo "Unknown argument: $arg"; exit 1 ;;
@@ -69,6 +70,53 @@ update_orca_ide() {
     done
     printf '%s\n' "$updated_package" > "$package"
     echo "==> Orca IDE updated to $latest_version."
+}
+
+update_zcode_desktop() {
+    local package="$SCRIPT_DIR/pkgs/zcode-desktop.nix"
+    local cdn="https://cdn-zcode.z.ai/zcode/electron/releases"
+    echo "==> Updating ZCode Desktop..."
+
+    # GitHub Releases lag behind the CDN, so the download page is the version source.
+    local page
+    page=$(curl -fsSL --retry 2 "https://zcode.z.ai/")
+    local latest_version
+    latest_version=$({ grep -oE 'releases/[0-9]+\.[0-9]+\.[0-9]+/macos-arm64/' <<< "$page" || true; } \
+        | sed -E 's|^releases/([0-9]+\.[0-9]+\.[0-9]+)/.*$|\1|' \
+        | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+    if ! [[ "$latest_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "  Error: failed to read the latest ZCode Desktop version from zcode.z.ai" >&2
+        return 1
+    fi
+    echo "  latest: $latest_version"
+
+    # The release manifest publishes the zip digest, so no download is needed.
+    local manifest checksum
+    manifest=$(curl -fsSL --retry 2 "$cdn/${latest_version}/macos-arm64/latest.yml")
+    checksum=$(awk -v file="ZCode-${latest_version}-mac-arm64.zip" '
+        $2 == "url:" { want = ($3 == file); next }
+        want && $1 == "sha512:" { print $2; exit }
+    ' <<< "$manifest")
+    if ! [[ "$checksum" =~ ^[A-Za-z0-9+/]{86}==$ ]]; then
+        echo "  Error: failed to read the ZCode Desktop checksum from the release manifest" >&2
+        return 1
+    fi
+
+    local updated_package
+    updated_package=$(sed \
+        -e "s|version = \"[^\"]*\"; # Updated by update-hashes.sh (zcode-desktop)|version = \"${latest_version}\"; # Updated by update-hashes.sh (zcode-desktop)|" \
+        -e "s|hash = \"[^\"]*\"; # Updated by update-hashes.sh (zcode-desktop aarch64-darwin)|hash = \"sha512-${checksum}\"; # Updated by update-hashes.sh (zcode-desktop aarch64-darwin)|" \
+        "$package")
+    if ! grep -qF "version = \"${latest_version}\"; # Updated by update-hashes.sh (zcode-desktop)" <<< "$updated_package"; then
+        echo "  Error: failed to update ZCode Desktop version" >&2
+        return 1
+    fi
+    if ! grep -qF "hash = \"sha512-${checksum}\"; # Updated by update-hashes.sh (zcode-desktop aarch64-darwin)" <<< "$updated_package"; then
+        echo "  Error: failed to update ZCode Desktop checksum" >&2
+        return 1
+    fi
+    printf '%s\n' "$updated_package" > "$package"
+    echo "==> ZCode Desktop updated to ${latest_version}."
 }
 
 update_magpie() {
@@ -120,10 +168,14 @@ update_magpie() {
 case "$TARGET" in
     all)
         update_orca_ide
+        update_zcode_desktop
         update_magpie
         ;;
     orca-ide)
         update_orca_ide
+        ;;
+    zcode-desktop)
+        update_zcode_desktop
         ;;
     magpie)
         update_magpie

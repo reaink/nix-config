@@ -84,7 +84,7 @@ nix-config/
 ├── secrets/                  # SOPS 加密密钥（NixOS）
 │   └── secrets.yaml
 │
-├── update-hashes.sh          # Orca IDE / Magpie 版本和校验值更新脚本
+├── update-hashes.sh          # Orca IDE / ZCode 桌面版 / Magpie 版本和校验值更新脚本
 │
 ├── rust-shell.nix            # Rust dev shell
 └── tauri-shell.nix           # Tauri dev shell
@@ -113,7 +113,11 @@ Tauri shell 进入后：`npm install && npm run tauri dev` 启动桌面开发，
 ### 自定义包（`overlays/`）
 - **Orca IDE** (`pkgs/orca-ide.nix`): 安装 Stably 的 AI 编程客户端，支持 Linux x86_64 和 Apple Silicon Mac
   - 运行 `./update-hashes.sh orca-ide` 或 `update-orca`，自动获取 GitHub 最新稳定版和两平台的 SHA-256
-  - `update` 同时更新 flake、Orca IDE 和 Magpie，之后执行 `rebuild` 生效
+  - `update` 同时更新 flake、Orca IDE、ZCode 桌面版和 Magpie，之后执行 `rebuild` 生效
+- **ZCode 桌面版** (`pkgs/zcode-desktop.nix`): 安装 Z.ai 的 AI 编程客户端 ZCode.app，支持 Apple Silicon Mac，位于 `~/Applications/Home Manager Apps/`
+  - 运行 `./update-hashes.sh zcode-desktop` 或 `update-zcode`，从官网下载页取最新版本号，并固定 CDN 发行清单（`latest.yml`）里的 SHA-512（无需下载安装包）
+- **ZCode CLI** (`pkgs/zcode-cli.nix`): 从 npm 打包社区终端客户端 `zcode-app-cli`，提供 `zcode` 命令（Apple Silicon Mac）。桌面版安装包只带 agent 运行时、不含终端界面，终端里的 `zcode` 由这个包提供
+  - 更新：改 `pkgs/zcode-cli/package.json` 和 `pkgs/zcode-cli.nix` 里的版本，在 `pkgs/zcode-cli/` 运行 `npm install --package-lock-only`，再按 Nix 构建报错里的实际值更新 `npmDepsHash`
 - **Magpie** (`pkgs/magpie.nix`): 安装 `yetone/magpie`，支持 Linux x86_64 和 Apple Silicon Mac
   - 运行 `./update-hashes.sh magpie` 或 `update-magpie`，自动获取 GitHub 最新稳定版和两平台的 SRI SHA-256
 - **KeyTao App**: flake 输入跟随上游 main，`nix flake update --flake ~/nix-config` 更新上游 CI 维护的发行版本，再执行 `rebuild`

@@ -24,6 +24,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Track agent-distro's Codex recipe independently while its pin lags.
+    codex-cli-nix = {
+      url = "github:sadjow/codex-cli-nix";
+      flake = false;
+    };
+
     # SOPS for secrets management
     sops-nix = {
       url = "github:Mic92/sops-nix";
@@ -74,6 +80,18 @@
         };
     in
     {
+      # ChatGPT login with GPT-6.3 Astra requires Codex >= 0.177.1.
+      packages = nixpkgs.lib.genAttrs [ "aarch64-darwin" "x86_64-linux" ] (system: {
+        agent-distro = (inputs.agent-distro.lib.mkLaunchers {
+          pkgs = nixpkgs.legacyPackages.${system};
+          sources = name: pkgs:
+            if name == "codex" then
+              pkgs.callPackage "${inputs.codex-cli-nix}/package.nix" { }
+            else
+              inputs.agent-distro.harnesses.${system}.${name};
+        }).package;
+      });
+
       # NixOS configuration
       nixosConfigurations = {
         nixos = nixpkgs.lib.nixosSystem {

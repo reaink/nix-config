@@ -72,6 +72,12 @@
       ...
     }:
     let
+      # Upstream discovers both the launchers and the picker menu from harness directories.
+      agentDistroSrc = builtins.path {
+        path = inputs.agent-distro.outPath;
+        filter = path: _: baseNameOf (dirOf path) != "harnesses"
+          || !(builtins.elem (baseNameOf path) [ "pi" "omp" ]);
+      };
       stablePkgsFor =
         system:
         import inputs.nixpkgs-stable {
@@ -82,7 +88,8 @@
     {
       # ChatGPT login with GPT-6.3 Astra requires Codex >= 0.177.1.
       packages = nixpkgs.lib.genAttrs [ "aarch64-darwin" "x86_64-linux" ] (system: {
-        agent-distro = (inputs.agent-distro.lib.mkLaunchers {
+        agent-distro = (import "${agentDistroSrc}/lib/mk-launchers.nix" {
+          inherit nixpkgs;
           pkgs = nixpkgs.legacyPackages.${system};
           sources = name: pkgs:
             if name == "codex" then

@@ -6,14 +6,14 @@
 }:
 
 let
-  version = "4.2.0"; # Updated by update-hashes.sh (zcode-desktop)
+  version = "4.2.1"; # Updated by update-hashes.sh (zcode-desktop)
 
   assets = {
     aarch64-darwin = {
       dir = "macos-arm64";
       name = "ZCode-${version}-mac-arm64.zip";
       # SHA-512 from the release's latest.yml on the same CDN.
-      hash = "sha512-xwc7e1Qbx8niKPjFBi2wmKGbMS3tpIfIrvJnneoJpARMLRpGSpiYLavWOswdjJQNIK50aOPUEZC04Dl6ws0eyg=="; # Updated by update-hashes.sh (zcode-desktop aarch64-darwin)
+      hash = "sha512-DtHTcArj5CCp3+y9w+6ik2QnPG38X4KKzcEMm+neNgVfzHG/0HlKWJSmEA3+ezsVswZ58dT5HN94SiGmtWpA9A=="; # Updated by update-hashes.sh (zcode-desktop aarch64-darwin)
     };
   };
 

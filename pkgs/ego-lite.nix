@@ -7,15 +7,15 @@
 }:
 
 let
-  version = "0.6.4.31";
+  version = "0.6.5.39";
   assets = {
     aarch64-darwin = {
       arch = "arm64";
-      hash = "sha256-0tNNb6RsKeRNEWCcsDsZQd3sdgsDCCVXovdMt0VyYEA=";
+      hash = "sha256-3scrw136adxbHpSZwR6S145CLB1xAbtNpLCKAR2Exis=";
     };
     x86_64-darwin = {
       arch = "x64";
-      hash = "sha256-Nl2jqiEXDIvoA1o+Xxlf14j465PO4EzisJrDd4/AAM4=";
+      hash = "sha256-t6M6oIVWCxb3HrwHLBvI/IKT+x5sxeJyqTqmIcBBoCM=";
     };
   };
   inherit (stdenvNoCC.hostPlatform) system;

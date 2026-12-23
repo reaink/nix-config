@@ -332,6 +332,7 @@
     wget
     nixfmt
     openssl
+    libsecret
     sops
     age
     inetutils
@@ -347,7 +348,7 @@
     docker-buildx
 
     # GPU info
-    nvtopPackages.full
+    nvtop
     nvidia-system-monitor-qt
 
     mesa-demos

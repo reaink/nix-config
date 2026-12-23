@@ -7,13 +7,13 @@
 }:
 
 let
-  system = pkgs.stdenv.hostPlatform.system;
-  keytaoPackage = pkgs.keytao-app-bin;
   kdeVirtualKeyboardDesktop = "keytao-wayland-launcher.desktop";
 in
 {
+  # keytao-app-bin, /etc/xdg/autostart/keytao-ime.desktop,
+  # keytao-wayland-launcher.desktop, and IBus descriptors are installed by
+  # services.keytao-app in hosts/nixos/linux-kde.nix.
   home.packages = with pkgs; [
-    keytaoPackage
     kdePackages.kconfig
     kdePackages.dolphin
     kdePackages.dolphin-plugins
@@ -38,42 +38,10 @@ in
     XMODIFIERS = "@im=keytao";
   };
 
-  xdg.configFile."autostart/keytao-ime.desktop".text = ''
-    [Desktop Entry]
-    Name=KeyTao IME Daemon
-    Exec=${keytaoPackage}/bin/keytao-ime --backend=xim,ibus
-    Icon=keytao-app
-    Type=Application
-    NoDisplay=true
-    X-KDE-autostart-phase=1
-  '';
-
-  xdg.dataFile."applications/${kdeVirtualKeyboardDesktop}".text = ''
-    [Desktop Entry]
-    Name=KeyTao Input Method (Wayland)
-    Name[zh_CN]=键道输入法 (Wayland)
-    Name[zh_TW]=鍵道輸入法 (Wayland)
-    GenericName=Input Method
-    GenericName[zh_CN]=输入法
-    GenericName[zh_TW]=輸入法
-    Comment=KeyTao Chinese Input Method Engine (KDE Virtual Keyboard)
-    Comment[zh_CN]=键道中文输入法引擎（KDE 虚拟键盘）
-    Comment[zh_TW]=鍵道中文輸入法引擎（KDE 虛擬鍵盤）
-    Exec=${keytaoPackage}/bin/keytao-ime
-    Icon=input-keyboard
-    Terminal=false
-    Type=Application
-    Categories=System;Utility;
-    StartupNotify=false
-    NoDisplay=true
-    OnlyShowIn=KDE;
-    X-KDE-StartupNotify=false
-    X-KDE-Wayland-VirtualKeyboard=true
-  '';
-
   home.activation.configureKeytaoKdeVirtualKeyboard =
     lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       rm -f "$HOME/.config/plasma-workspace/env/keytao.sh"
+      rm -f "$HOME/.config/autostart/keytao-ime.desktop"
       rm -f "$HOME/.config/autostart/keytao-ime.desktop.backup"
 
       if [ -x "${pkgs.kdePackages.kconfig}/bin/kreadconfig6" ]; then
@@ -181,6 +149,7 @@ in
       "x-scheme-handler/http" = "google-chrome.desktop";
       "x-scheme-handler/https" = "google-chrome.desktop";
       "x-scheme-handler/ftp" = "google-chrome.desktop";
+      "x-scheme-handler/keytao" = "KeyTao.desktop";
     };
   };
 

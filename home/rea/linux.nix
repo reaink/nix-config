@@ -152,6 +152,7 @@ in
       })
       libxkbcommon
       (pkgs.callPackage ../../pkgs/waylandcraft.nix {})
+      (pkgs.callPackage ../../pkgs/horizon-launcher.nix {})
 
       winetricks
       wineWow64Packages.full

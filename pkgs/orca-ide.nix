@@ -34,16 +34,16 @@
 
 let
   pname = "orca-ide";
-  version = "1.4.320"; # Updated by update-hashes.sh (orca-ide)
+  version = "1.4.322"; # Updated by update-hashes.sh (orca-ide)
 
   assets = {
     aarch64-darwin = {
       name = "Orca-${version}-arm64-mac.zip";
-      sha256 = "9859911ce74a8715786f244eaf7703bb294ff06f2159b66b2a26ae27c336e4b7"; # Updated by update-hashes.sh (orca-ide aarch64-darwin)
+      sha256 = "7f7841033448e27e6d5de5ee920fdfa5462f0f1cbb754db72689685e7594b2de"; # Updated by update-hashes.sh (orca-ide aarch64-darwin)
     };
     x86_64-linux = {
       name = "orca-ide_${version}_amd64.deb";
-      sha256 = "3cc2b277b0edf9042e2686802f2de962ff7cd634b6e1036f01f1242d3aa92866"; # Updated by update-hashes.sh (orca-ide x86_64-linux)
+      sha256 = "a2698da5ac00bf70bcb21aeffea724e0deffc3a036b6e9ca2aa0f3b4621f6028"; # Updated by update-hashes.sh (orca-ide x86_64-linux)
     };
   };
 

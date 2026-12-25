@@ -65,7 +65,6 @@
       ngrok
       inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.agent-distro
       claude-agent-acp
-      (pkgs.callPackage ../../pkgs/magpie.nix { })
       (pkgs.callPackage ../../pkgs/orca-ide.nix { })
       herdr
       tmux
@@ -179,7 +178,6 @@
       update = "nix flake update --flake ~/nix-config && bash ~/nix-config/update-hashes.sh";
       update-orca = "bash ~/nix-config/update-hashes.sh orca-ide";
       update-zcode = "bash ~/nix-config/update-hashes.sh zcode-desktop";
-      update-magpie = "bash ~/nix-config/update-hashes.sh magpie";
     };
 
     history.size = 10000;

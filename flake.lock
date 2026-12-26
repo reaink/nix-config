@@ -137,11 +137,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798203337,
-        "narHash": "sha256-Dr7DI9sJzsP5YcYuRMcOeGGx0lCmPNax5iLJxBOCIaw=",
+        "lastModified": 1798279557,
+        "narHash": "sha256-K7upD44L0QSPoyAKZPxVaulf1xYeRS6Pw6pS7aoEb1E=",
         "owner": "xkinput",
         "repo": "keytao-app",
-        "rev": "158a9d8ea3ff5a291441c9781dd0ea35c83f08f7",
+        "rev": "2a05497ee654f413feb39680061d4937cbd0cfb3",
         "type": "github"
       },
       "original": {
@@ -210,11 +210,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797991223,
-        "narHash": "sha256-6HtOU9eGU0ZtxcQQgzshDomog5JE3KWRNb3kK3MCZPo=",
+        "lastModified": 1798101794,
+        "narHash": "sha256-IyMC8w2AgXrPYIK6c63fTMl5Crxn3+34jrf6ichJ4us=",
         "owner": "xkinput",
         "repo": "KeyTao",
-        "rev": "46db940c8732222e98edb2caf330ecaee0d83767",
+        "rev": "467de15e8f5af084468dfb7d05023683935ce16a",
         "type": "github"
       },
       "original": {

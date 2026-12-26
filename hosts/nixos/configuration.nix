@@ -88,7 +88,25 @@
   ];
   boot.extraModulePackages = [ config.hardware.nvidia.package ];
 
-  boot.kernelPackages = pkgs.linuxPackages_latest;
+  # nixpkgs still ships xone 0.5.8, which fails to build on Linux 7.4
+  # (snd_card_free_on_error was removed). Upstream v0.6.1 adds Linux 7.4 support.
+  boot.kernelPackages = pkgs.linuxPackages_latest.extend (
+    _final: prev: {
+      xone =
+        if lib.versionOlder prev.xone.version "0.6.1" then
+          prev.xone.overrideAttrs (finalAttrs: _prevAttrs: {
+            version = "0.6.1";
+            src = pkgs.fetchFromGitHub {
+              owner = "dlundqvist";
+              repo = "xone";
+              tag = "v${finalAttrs.version}";
+              hash = "sha256-fSxR+lW9yH1CElmBn95wKSxJcXIxQgpsTzxrglc09rU=";
+            };
+          })
+        else
+          prev.xone;
+    }
+  );
 
   boot.blacklistedKernelModules = [ "nouveau" ];
 

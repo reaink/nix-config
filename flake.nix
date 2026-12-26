@@ -112,6 +112,14 @@
                 # sunshine/gearlever(dwarfs) are broken in unstable (boost 1.89 regression), use stable
                 (_: _: { sunshine = (stablePkgsFor "x86_64-linux").sunshine; })
                 (_: _: { gearlever = (stablePkgsFor "x86_64-linux").gearlever; })
+                # qq's prebuilt librtmp.so still links libnettle.so.8 / libhogweed.so.6, removed by nettle 4.0 in unstable
+                (_: prev: {
+                  qq = prev.qq.overrideAttrs (old: {
+                    buildInputs = (old.buildInputs or [ ]) ++ [
+                      (stablePkgsFor "x86_64-linux").nettle
+                    ];
+                  });
+                })
               ];
             }
 

@@ -11,6 +11,20 @@ let
   # Linux installer yet: https://uuyc.163.com/help/linux_test.html
   uuRemoteLinux = pkgs.callPackage ../../pkgs/uu-remote-linux.nix { };
 
+  # nixpkgs' google-chrome wrapper ignores ~/.config/chrome-flags.conf and only
+  # injects flags passed via commandLineArgs into bin/google-chrome-stable.
+  # Combine all feature flags into a single --enable-features=... argument so a
+  # later flag never overwrites an earlier one:
+  # - Wayland + KeyTao IME + dark mode + zero-copy
+  # - NVIDIA VA-API (nvidia-vaapi-driver) + HEVC/H.265 hardware video decode
+  chromeLinuxFlags = [
+    "--ozone-platform=wayland"
+    "--enable-wayland-ime=true"
+    "--enable-zero-copy"
+    "--ignore-gpu-blocklist"
+    "--enable-features=WebUIDarkMode,WaylandWindowDecorations,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiOnNvidiaGPUs,VaapiIgnoreDriverChecks,PlatformHEVCDecoderSupport"
+  ];
+
   gtkIbusImModulesCache = pkgs.runCommand "keytao-gtk-immodules.cache" { } ''
     ${pkgs.gtk3.dev}/bin/gtk-query-immodules-3.0 \
       ${pkgs.ibus}/lib/gtk-3.0/3.0.0/immodules/im-ibus.so > "$out"
@@ -71,6 +85,10 @@ in
       libayatana-appindicator
 
       # Media and productivity GUI apps
+      (google-chrome.override {
+        commandLineArgs = lib.concatStringsSep " " chromeLinuxFlags;
+      })
+      tsukimi # Native GTK4 + libmpv Emby/Jellyfin client (4K HEVC Direct Play)
       spotify
       kdePackages.kdenlive
       scrcpy
@@ -460,14 +478,13 @@ in
       X-KDE-SubstituteUID=false
     '';
 
-    # Chrome flags: force native Wayland and enable GPU zero-copy for NVIDIA
-    # --ozone-platform=wayland: explicit (not hint=auto) avoids race condition edge cases
-    # --enable-zero-copy: reduces GPU memory copies, alleviates tab-switch flicker on NVIDIA
-    # --enable-features=WebUIDarkMode: read GSettings color-scheme (prefer-dark) on Wayland
-    xdg.configFile."chrome-flags.conf".text = ''
-      --ozone-platform=wayland
-      --enable-zero-copy
-      --enable-features=WebUIDarkMode
+    # Keep chrome-flags.conf synced with chromeLinuxFlags for external wrappers;
+    # primary injection for nixpkgs google-chrome happens via commandLineArgs above.
+    xdg.configFile."chrome-flags.conf".text = lib.concatStringsSep "\n" chromeLinuxFlags + "\n";
+
+    # Enable NVIDIA NVDEC hardware video decoding by default for mpv / libmpv clients
+    xdg.configFile."mpv/mpv.conf".text = ''
+      hwdec=nvdec,auto-safe
     '';
 
     xdg.configFile."qq-electron-flags.conf".text = ''

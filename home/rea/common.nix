@@ -90,13 +90,16 @@
 
       # Cross-platform GUI applications
       postman
-      google-chrome
       telegram-desktop
       vscode
       mpv
 
       # Fonts
       pkgs.nerd-fonts.jetbrains-mono
+    ]
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+      # Linux overrides google-chrome with Wayland + VA-API/HEVC commandLineArgs in linux.nix
+      google-chrome
     ]
     ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
       clang

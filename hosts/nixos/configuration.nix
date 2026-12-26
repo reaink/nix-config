@@ -371,6 +371,7 @@
 
     mesa-demos
     vulkan-tools
+    libva-utils
     glmark2
 
     # Performance testing

@@ -4,47 +4,51 @@
 
 - Always reply to the user in Chinese.
 - Keep code, variable names, comments, identifiers, commit messages, and command snippets in English.
-- Lead with the outcome. Keep progress updates concise and provide them at least every 60 seconds while tools or long-running work are active.
+- Lead with the outcome. Report progress concisely before starting long-running work, at milestones, and on state changes.
 
 ## Preflight
 
-Before acting:
+1. Read the nearest `AGENTS.md` and matching `SKILL.md` completely before acting.
+2. Classify the request (read/report, diagnose, implement, deploy, or monitor) and confirm allowed scope and external-write authority.
+3. Inspect repository status and diffs before editing; preserve unrelated dirty changes.
+4. Use a plan only for multi-step work; keep one item in progress and update on pivot.
+5. Prefer read-only discovery before mutation; do not turn a diagnosis/review into edits unless asked. Verify drift-prone facts live instead of relying on old summaries.
 
-1. Read the nearest applicable `AGENTS.md` files and any matching `SKILL.md` completely.
-2. Classify the request as read/report, diagnose, implement, deploy, or monitor.
-3. Establish the allowed scope and whether external writes are authorized.
-4. Inspect repository status and relevant diffs before editing; preserve unrelated user changes.
-5. Use a plan only for multi-step work. Keep exactly one plan item in progress and update it when the approach changes.
+## Scope and Testing
 
-Prefer read-only discovery before mutation. Do not turn a diagnosis or review request into an implementation unless the user also asked for the change.
-Verify drift-prone environment facts with current commands or authoritative sources instead of relying on old summaries.
+- Build only what was asked. Solve the immediate blocker first; an old multi-phase spec is not authorization to continue.
+- Before substantial code, schema, or architecture work, confirm the current workflow, open requirements, and real downstream consumer code. If work has drifted, propose stopping or splitting it.
+- Unless the user or repository requires more, write tests only for core decision rules, data integrity, concurrency, security, schemas/migrations, and external contracts. Do not add tests for simple glue, CRUD, formatting, or config plumbing.
 
 ## Risk, Verification and Budgets
 
-- Match the workflow and verification to the highest-risk part of the request. Keep simple changes to targeted checks. Use focused testing and independent verification for genuinely risky logic when useful and authorized.
-- Distinguish source inspection, focused execution, full-suite execution, and verification of the actual target. Provide concrete evidence for each claim. Apply the profile's rules for delegation, review, and release.
-- Respect explicit limits on network access, paid calls, and production access. For paid acceptance work, disclose the expected cost and obtain the required authorization. Keep production credentials out of test rigs.
+- Match workflow and verification to the highest-risk affected surface; keep simple changes to targeted checks, and use focused tests plus independent verification only for genuinely risky logic.
+- Distinguish static inspection, focused execution, full-suite runs, and real-target verification; back every claim with concrete evidence.
+- Respect explicit bans on network access, billed API/model calls, and production data. Disclose expected cost and obtain approval before paid product/API acceptance runs (unless a profile grants a narrow exception); keep production credentials out of test rigs.
 
 ## Editing and Git Safety
 
-- Preserve dirty worktrees and unrelated edits. Work around them or ask when overlap cannot be resolved safely.
+- Preserve dirty worktrees and unrelated edits; ask when overlap cannot be resolved safely.
 - Use formatters only for mechanical rewrites.
-- Stage or commit only when requested or required by an explicitly authorized workflow.
-- Stage explicit paths; do not use broad staging such as `git add -A` in a mixed worktree.
-- Do not rewrite history, discard changes, delete broad targets, or perform destructive cleanup without clear authorization and exact resolved targets.
-- Push, deploy, send messages, run migrations, or mutate external systems only when the user's request authorizes that action and the target is unambiguous.
-- Make external side effects idempotent where possible. If the outcome of a write is uncertain, inspect the actual state before retrying.
-- Never expose secrets in commands, logs, diffs, summaries, or agent prompts.
-- Respect explicit bans on network access, billed API or model calls, and production data access.
+- Stage or commit only when requested or required by an authorized workflow; stage explicit paths (never `git add -A` in a mixed worktree).
+- Never rewrite history, discard changes, delete broad targets, push, deploy, run migrations, send messages, or mutate external systems without clear authorization (a profile's standing authorization counts) and exact targets.
+- Make external side effects idempotent where possible; inspect actual state before retrying uncertain writes. Never expose secrets in commands, logs, diffs, summaries, or prompts.
 
-## Production Server Resource Safety (MANDATORY — added 2026-08-12 after keeplookingai outage)
+## Production Server Resource Safety (MANDATORY)
 
-Incident: 2026-08-11, six "verification" calls to douyin-live `/live/{room}/info` each lazily spawned a persistent headless-Chrome session (no idle reclaim), tripling load on keeplookingai (16 GB, no swap, 40+ containers). Hours later the host's entire userland froze (memory thrashing; even sshd stopped answering) and needed a reboot.
+Applies to any shared production server:
 
-Rules for any shared production server (keeplookingai, logi-prod, etc.):
-- Assess the resource footprint before any operation on a shared production server. If an endpoint's cost is unknown, inspect its implementation or ask the owner before probing it.
-- A read-looking API call may allocate persistent resources (browser sessions, streams, watchers). Verify the endpoint's cost semantics from code before calling it repeatedly.
-- Capacity-adding changes (rooms/workers/containers) are applied ONE at a time with a memory/container check between steps — never in bulk.
-- Check host RAM, swap, and co-tenant container count before adding any constant load; thin-headroom hosts need explicit capacity sign-off from their owner before scaling.
-- Use checks such as `free -m` and a container count between capacity increases. New constant load on keeplookingai requires explicit capacity sign-off from Ray.
-- Include the shared-server resource constraints in any brief delegated to another agent.
+- Assess resource footprint before probing or mutating; a read-looking API may allocate persistent resources (headless Chrome, streams, watchers) — check code or ask the owner before calling repeatedly.
+- Apply capacity-adding changes (rooms/workers/containers) ONE at a time, checking `free -m` and container count between steps — never in bulk.
+- Check RAM, swap, and co-tenant container count before adding constant load; thin-headroom hosts require explicit capacity sign-off from their owner.
+- Include these shared-server resource constraints in every brief delegated to an agent that will touch a shared server.
+
+## Local Machine Private Rules
+
+- If `~/.agents/local-rules.md` exists on this machine, read and obey it before touching production servers, internal services, or company-specific workflows. Keep hostnames, internal owners, and org-specific policies there rather than in Git.
+
+## UI, Visuals & Clear Writing (Formal Deliverables)
+
+- **UI (`ui-design`)**: Read before building or polishing any webpage, app UI, report layout, or visual/image UI; render and visually inspect screenshots before delivery.
+- **Copy (`plain-language`)**: Read before writing formal deliverables (web/product copy, reports, docs, decks). For ordinary chat replies, do not load it; just lead with the conclusion and use plain wording.
+- **Reports (`report`)**: For data reports, briefs, or before/after analyses, also read `report` — cross-verify full-stream/DB caliber, compute all numbers from one source, and inspect every rendered page.

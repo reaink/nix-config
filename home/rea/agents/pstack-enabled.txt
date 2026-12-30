@@ -1,0 +1,12 @@
+# Enabled pstack skills managed by skills-sync.
+# One skill name per line. Blank lines and '#' comments are ignored.
+architect
+blast-radius
+how
+poteto-mode
+reframe
+sharpen
+show-me-your-work
+teach
+technical-writing
+why

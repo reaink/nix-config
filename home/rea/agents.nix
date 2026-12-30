@@ -26,20 +26,45 @@ let
       ]
       + "\n"
     );
-  claudeImport = profile: "@${config.home.homeDirectory}/.${profile}/AGENTS.md";
-  skill = ./agents/skills/desktop-browser-routing/SKILL.md;
+  claudeInstructions = instructions "claude-AGENTS.md" ./agents/profiles/claude.md;
+  claudeImport = builtins.toFile "claude-CLAUDE.md" "@${config.home.homeDirectory}/.claude/AGENTS.md\n";
+  orchestrationPlaybook = ./agents/orchestration-playbook.md;
+  sharedSkillsLink = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.agents/skills";
+  codexSkillLink = name: config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.agents/skills/${name}";
+  desktopSkill = ./agents/skills/desktop-browser-routing/SKILL.md;
+  reportSkill = ./agents/skills/report/SKILL.md;
+  plainLanguageSkill = ./agents/skills/plain-language/SKILL.md;
+  uiDesignSkill = ./agents/skills/ui-design/SKILL.md;
 in
 {
   home.file = {
-    ".claude/AGENTS.md".source = instructions "claude-AGENTS.md" ./agents/profiles/claude.md;
-    ".claude/CLAUDE.md".source = builtins.toFile "claude-CLAUDE.md" (claudeImport "claude" + "\n");
-    ".claude-2/AGENTS.md".source = instructions "claude-2-AGENTS.md" ./agents/profiles/claude-2.md;
-    ".claude-2/CLAUDE.md".source = builtins.toFile "claude-2-CLAUDE.md" (
-      claudeImport "claude-2" + "\n\n" + read ./agents/profiles/claude-2-claude.md + "\n"
-    );
+    ".claude/AGENTS.md".source = claudeInstructions;
+    ".claude/CLAUDE.md".source = claudeImport;
+    ".claude/orchestration-playbook.md".source = orchestrationPlaybook;
+    ".claude/skills".source = sharedSkillsLink;
+
+    ".claude-2/AGENTS.md".source = claudeInstructions;
+    ".claude-2/CLAUDE.md".source = claudeImport;
+    ".claude-2/orchestration-playbook.md".source = orchestrationPlaybook;
+    ".claude-2/skills".source = sharedSkillsLink;
+
     ".codex/AGENTS.md".source = instructions "codex-AGENTS.md" ./agents/profiles/codex.md;
     ".gemini/GEMINI.md".source = instructions "gemini-GEMINI.md" ./agents/profiles/gemini.md;
-    ".agents/skills/desktop-browser-routing/SKILL.md".source = skill;
-    ".codex/skills/desktop-browser-routing/SKILL.md".source = skill;
+
+    ".agents/skills/desktop-browser-routing/SKILL.md".source = desktopSkill;
+    ".agents/skills/report/SKILL.md".source = reportSkill;
+    ".agents/skills/plain-language/SKILL.md".source = plainLanguageSkill;
+    ".agents/skills/ui-design/SKILL.md".source = uiDesignSkill;
+
+    ".codex/skills/desktop-browser-routing".source = codexSkillLink "desktop-browser-routing";
+    ".codex/skills/report".source = codexSkillLink "report";
+    ".codex/skills/plain-language".source = codexSkillLink "plain-language";
+    ".codex/skills/ui-design".source = codexSkillLink "ui-design";
+
+    ".local/bin/skills-sync" = {
+      source = ./agents/bin/skills-sync;
+      executable = true;
+    };
+    ".agents/vendor/pstack-enabled.txt".source = ./agents/pstack-enabled.txt;
   };
 }

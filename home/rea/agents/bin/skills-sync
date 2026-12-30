@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""Health check, sync, and vendor update CLI for three-tool skills layout."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Iterable
+
+DEFAULT_REPO_URL = "https://github.com/cursor/plugins.git"
+IGNORED_AGENT_CONTAINERS = frozenset({"synced"})
+
+
+class Status(Enum):
+    OK = "OK"
+    BROKEN_LINK = "BROKEN_LINK"
+    MISSING_SKILL_MD = "MISSING_SKILL_MD"
+    CONFLICT_REAL_DIR = "CONFLICT_REAL_DIR"
+    MISSING_LINK = "MISSING_LINK"
+    DRIFTED_TARGET = "DRIFTED_TARGET"
+    EXTRA_PSTACK_LINK = "EXTRA_PSTACK_LINK"
+    CLAUDE_LINK_BROKEN = "CLAUDE_LINK_BROKEN"
+    MISSING_VENDOR_SKILL = "MISSING_VENDOR_SKILL"
+
+
+@dataclass(frozen=True)
+class Finding:
+    scope: str
+    name: str
+    status: Status
+    detail: str
+
+
+class ActionOp(Enum):
+    LINK = "LINK"
+    UNLINK = "UNLINK"
+    SKIP_CONFLICT = "SKIP_CONFLICT"
+
+
+@dataclass(frozen=True)
+class SyncAction:
+    op: ActionOp
+    path: Path
+    target: Path | None
+    reason: str
+
+
+@dataclass(frozen=True)
+class Plan:
+    findings: tuple[Finding, ...]
+    actions: tuple[SyncAction, ...]
+
+
+@dataclass(frozen=True)
+class Paths:
+    agents_dir: Path
+    claude_dir: Path
+    codex_dir: Path
+    vendor_dir: Path
+    manifest: Path
+
+
+class SkillsSyncError(Exception):
+    """Domain error for invalid configuration, safety violations, or git failures."""
+
+
+def resolve_paths(args: argparse.Namespace) -> Paths:
+    env_home = os.environ.get("SKILLS_SYNC_HOME")
+    base_home = Path(getattr(args, "home", None) or env_home or Path.home()).expanduser()
+
+    def pick(attr: str, default_rel: str) -> Path:
+        raw = getattr(args, attr, None)
+        if raw is not None:
+            return Path(raw).expanduser()
+        return base_home / default_rel
+
+    return Paths(
+        agents_dir=pick("agents_dir", ".agents/skills"),
+        claude_dir=pick("claude_dir", ".claude/skills"),
+        codex_dir=pick("codex_dir", ".codex/skills"),
+        vendor_dir=pick("vendor_dir", ".agents/vendor/pstack"),
+        manifest=pick("manifest", ".agents/vendor/pstack-enabled.txt"),
+    )
+
+
+def load_manifest(manifest_path: Path) -> tuple[str, ...]:
+    if not manifest_path.is_file():
+        raise SkillsSyncError(f"Manifest not found: {manifest_path}")
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for lineno, raw_line in enumerate(manifest_path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if "/" in line or "\\" in line or line in {".", ".."}:
+            raise SkillsSyncError(
+                f"Invalid skill name {line!r} in {manifest_path}:{lineno}"
+            )
+        if line not in seen:
+            seen.add(line)
+            names.append(line)
+    return tuple(sorted(names))
+
+
+def read_source_commit(vendor_dir: Path) -> str | None:
+    commit_file = vendor_dir / ".source-commit"
+    if not commit_file.is_file():
+        return None
+    content = commit_file.read_text(encoding="utf-8").strip()
+    return content or None
+
+
+def direct_link_target(link_path: Path) -> Path:
+    """Return the immediate target of a symlink with its parent normalized.
+
+    Resolves the parent directory (handling macOS /var -> /private/var) without
+    following the final path component itself.
+    """
+    raw = os.readlink(link_path)
+    if os.path.isabs(raw):
+        normalized = os.path.normpath(raw)
+    else:
+        normalized = os.path.normpath(os.path.join(str(link_path.parent), raw))
+    candidate = Path(normalized)
+    return candidate.parent.resolve() / candidate.name
+
+
+def is_under_dir(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_pstack_symlink(entry: Path, vendor_skills_root: Path | None) -> bool:
+    if vendor_skills_root is None or not entry.is_symlink():
+        return False
+    if entry.exists():
+        return is_under_dir(entry.resolve(), vendor_skills_root)
+    return is_under_dir(direct_link_target(entry), vendor_skills_root)
+
+
+def build_plan(paths: Paths, enabled_names: Iterable[str], prune: bool = False) -> Plan:
+    findings: list[Finding] = []
+    actions: list[SyncAction] = []
+
+    enabled = tuple(sorted(set(enabled_names)))
+    enabled_set = set(enabled)
+
+    # 1. Verify claude_dir is a symlink resolving to agents_dir.
+    if not paths.claude_dir.is_symlink():
+        if paths.claude_dir.exists():
+            findings.append(
+                Finding(
+                    scope="claude",
+                    name="skills",
+                    status=Status.CLAUDE_LINK_BROKEN,
+                    detail=f"{paths.claude_dir} is not a symlink (expected symlink -> {paths.agents_dir})",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    scope="claude",
+                    name="skills",
+                    status=Status.CLAUDE_LINK_BROKEN,
+                    detail=f"{paths.claude_dir} does not exist (expected symlink -> {paths.agents_dir})",
+                )
+            )
+    elif not paths.claude_dir.exists():
+        findings.append(
+            Finding(
+                scope="claude",
+                name="skills",
+                status=Status.CLAUDE_LINK_BROKEN,
+                detail=f"{paths.claude_dir} is a broken symlink -> {os.readlink(paths.claude_dir)}",
+            )
+        )
+    elif not paths.agents_dir.exists() or paths.claude_dir.resolve() != paths.agents_dir.resolve():
+        findings.append(
+            Finding(
+                scope="claude",
+                name="skills",
+                status=Status.CLAUDE_LINK_BROKEN,
+                detail=(
+                    f"{paths.claude_dir} resolves to {paths.claude_dir.resolve()}, "
+                    f"expected {paths.agents_dir.resolve()}"
+                ),
+            )
+        )
+
+    # 2. Scan agents_dir and codex_dir for broken symlinks and directories missing SKILL.md.
+    for scope, directory in (("agents", paths.agents_dir), ("codex", paths.codex_dir)):
+        if not directory.is_dir():
+            continue
+        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
+            if entry.name.startswith("."):
+                continue
+            if (
+                scope == "agents"
+                and entry.name in IGNORED_AGENT_CONTAINERS
+                and not entry.is_symlink()
+                and entry.is_dir()
+            ):
+                continue
+
+            if entry.is_symlink() and not entry.exists():
+                findings.append(
+                    Finding(
+                        scope=scope,
+                        name=entry.name,
+                        status=Status.BROKEN_LINK,
+                        detail=f"broken symlink {entry} -> {os.readlink(entry)}",
+                    )
+                )
+            elif entry.is_dir() and not (entry / "SKILL.md").is_file():
+                findings.append(
+                    Finding(
+                        scope=scope,
+                        name=entry.name,
+                        status=Status.MISSING_SKILL_MD,
+                        detail=f"{entry} is missing SKILL.md",
+                    )
+                )
+
+    # 3. Validate each enabled manifest skill across vendor, agents_dir, and codex_dir.
+    agents_dir_resolved = paths.agents_dir.resolve()
+    vendor_skills_dir = paths.vendor_dir / "skills"
+
+    for name in enabled:
+        vendor_skill = vendor_skills_dir / name
+        vendor_skill_md = vendor_skill / "SKILL.md"
+        if not vendor_skill_md.is_file():
+            findings.append(
+                Finding(
+                    scope="vendor",
+                    name=name,
+                    status=Status.MISSING_VENDOR_SKILL,
+                    detail=f"missing vendor skill {vendor_skill_md}",
+                )
+            )
+            continue
+
+        expected_vendor_target = vendor_skill.resolve()
+        agents_entry = paths.agents_dir / name
+        expected_agents_target = agents_dir_resolved / name
+        agents_conflict = False
+
+        if agents_entry.is_symlink():
+            if not (agents_entry.exists() and agents_entry.resolve() == expected_vendor_target):
+                findings.append(
+                    Finding(
+                        scope="agents",
+                        name=name,
+                        status=Status.DRIFTED_TARGET,
+                        detail=(
+                            f"{agents_entry} points to {os.readlink(agents_entry)}, "
+                            f"expected {expected_vendor_target}"
+                        ),
+                    )
+                )
+                actions.append(
+                    SyncAction(
+                        op=ActionOp.LINK,
+                        path=agents_entry,
+                        target=expected_vendor_target,
+                        reason=f"relink drifted agents symlink for {name}",
+                    )
+                )
+        elif agents_entry.exists():
+            agents_conflict = True
+            findings.append(
+                Finding(
+                    scope="agents",
+                    name=name,
+                    status=Status.CONFLICT_REAL_DIR,
+                    detail=f"real path exists at {agents_entry}; refusing to overwrite",
+                )
+            )
+            actions.append(
+                SyncAction(
+                    op=ActionOp.SKIP_CONFLICT,
+                    path=agents_entry,
+                    target=expected_vendor_target,
+                    reason=f"real path exists at {agents_entry}",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    scope="agents",
+                    name=name,
+                    status=Status.MISSING_LINK,
+                    detail=f"missing symlink {agents_entry} -> {expected_vendor_target}",
+                )
+            )
+            actions.append(
+                SyncAction(
+                    op=ActionOp.LINK,
+                    path=agents_entry,
+                    target=expected_vendor_target,
+                    reason=f"create agents symlink for {name}",
+                )
+            )
+
+        codex_entry = paths.codex_dir / name
+        if codex_entry.is_symlink():
+            if direct_link_target(codex_entry) != expected_agents_target:
+                findings.append(
+                    Finding(
+                        scope="codex",
+                        name=name,
+                        status=Status.DRIFTED_TARGET,
+                        detail=(
+                            f"{codex_entry} points to {os.readlink(codex_entry)}, "
+                            f"expected {expected_agents_target}"
+                        ),
+                    )
+                )
+                if not agents_conflict:
+                    actions.append(
+                        SyncAction(
+                            op=ActionOp.LINK,
+                            path=codex_entry,
+                            target=expected_agents_target,
+                            reason=f"relink drifted codex symlink for {name}",
+                        )
+                    )
+        elif codex_entry.exists():
+            findings.append(
+                Finding(
+                    scope="codex",
+                    name=name,
+                    status=Status.CONFLICT_REAL_DIR,
+                    detail=f"real path exists at {codex_entry}; refusing to overwrite",
+                )
+            )
+            actions.append(
+                SyncAction(
+                    op=ActionOp.SKIP_CONFLICT,
+                    path=codex_entry,
+                    target=expected_agents_target,
+                    reason=f"real path exists at {codex_entry}",
+                )
+            )
+        else:
+            if not agents_conflict:
+                findings.append(
+                    Finding(
+                        scope="codex",
+                        name=name,
+                        status=Status.MISSING_LINK,
+                        detail=f"missing symlink {codex_entry} -> {expected_agents_target}",
+                    )
+                )
+                actions.append(
+                    SyncAction(
+                        op=ActionOp.LINK,
+                        path=codex_entry,
+                        target=expected_agents_target,
+                        reason=f"create codex symlink for {name}",
+                    )
+                )
+
+    # 4. Scan agents_dir and codex_dir for extra pstack symlinks not in manifest.
+    vendor_skills_root = vendor_skills_dir.resolve() if vendor_skills_dir.is_dir() else None
+    for scope, directory in (("codex", paths.codex_dir), ("agents", paths.agents_dir)):
+        if not directory.is_dir():
+            continue
+        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
+            if entry.name.startswith(".") or entry.name in enabled_set:
+                continue
+            if _is_pstack_symlink(entry, vendor_skills_root):
+                findings.append(
+                    Finding(
+                        scope=scope,
+                        name=entry.name,
+                        status=Status.EXTRA_PSTACK_LINK,
+                        detail=f"extra pstack symlink not in manifest: {entry} -> {os.readlink(entry)}",
+                    )
+                )
+                if prune:
+                    actions.append(
+                        SyncAction(
+                            op=ActionOp.UNLINK,
+                            path=entry,
+                            target=None,
+                            reason=f"prune extra pstack symlink {entry.name} from {scope}",
+                        )
+                    )
+
+    return Plan(findings=tuple(findings), actions=tuple(actions))
+
+
+def apply_actions(actions: Iterable[SyncAction]) -> int:
+    """Apply LINK and UNLINK actions safely. Returns count of applied mutations."""
+    applied = 0
+    for action in actions:
+        if action.op is ActionOp.SKIP_CONFLICT:
+            continue
+        if action.op is ActionOp.LINK:
+            if action.target is None:
+                raise SkillsSyncError(f"LINK action missing target for {action.path}")
+            if action.path.exists() and not action.path.is_symlink():
+                raise SkillsSyncError(
+                    f"Safety refusal: real path exists at {action.path}; will not overwrite"
+                )
+            action.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_link = action.path.parent / f".{action.path.name}.skills-sync-{os.getpid()}"
+            if tmp_link.is_symlink():
+                tmp_link.unlink()
+            os.symlink(str(action.target), str(tmp_link))
+            try:
+                os.replace(str(tmp_link), str(action.path))
+            except Exception:
+                if tmp_link.is_symlink():
+                    tmp_link.unlink()
+                raise
+            applied += 1
+        elif action.op is ActionOp.UNLINK:
+            if not action.path.is_symlink():
+                raise SkillsSyncError(
+                    f"Safety refusal: {action.path} is not a symlink; will not unlink"
+                )
+            action.path.unlink()
+            applied += 1
+    return applied
+
+
+def _non_ok_findings(plan: Plan) -> list[Finding]:
+    return [f for f in plan.findings if f.status is not Status.OK]
+
+
+def _has_sync_blockers(plan: Plan) -> bool:
+    has_conflict = any(a.op is ActionOp.SKIP_CONFLICT for a in plan.actions)
+    has_missing_vendor = any(f.status is Status.MISSING_VENDOR_SKILL for f in plan.findings)
+    return has_conflict or has_missing_vendor
+
+
+def print_check_report(
+    paths: Paths,
+    enabled: tuple[str, ...],
+    plan: Plan,
+    as_json: bool = False,
+) -> int:
+    issues = _non_ok_findings(plan)
+    commit = read_source_commit(paths.vendor_dir)
+
+    if as_json:
+        payload = {
+            "ok": len(issues) == 0,
+            "source_commit": commit,
+            "enabled_count": len(enabled),
+            "enabled": list(enabled),
+            "paths": {
+                "agents_dir": str(paths.agents_dir),
+                "claude_dir": str(paths.claude_dir),
+                "codex_dir": str(paths.codex_dir),
+                "vendor_dir": str(paths.vendor_dir),
+                "manifest": str(paths.manifest),
+            },
+            "findings": [
+                {
+                    "scope": f.scope,
+                    "name": f.name,
+                    "status": f.status.value,
+                    "detail": f.detail,
+                }
+                for f in issues
+            ],
+        }
+        print(json.dumps(payload, indent=2))
+        return 0 if not issues else 1
+
+    commit_label = commit[:12] if commit else "unknown"
+    if not issues:
+        print(f"OK: {len(enabled)} enabled pstack skills healthy (commit {commit_label}).")
+        return 0
+
+    print(
+        f"ISSUES ({len(issues)}): checked {len(enabled)} enabled pstack skills "
+        f"(commit {commit_label}):"
+    )
+    for finding in issues:
+        print(f"  [{finding.status.value}] {finding.scope}/{finding.name}: {finding.detail}")
+    return 1
+
+
+def cmd_check(paths: Paths, args: argparse.Namespace) -> int:
+    enabled = load_manifest(paths.manifest)
+    plan = build_plan(paths, enabled, prune=False)
+    return print_check_report(paths, enabled, plan, as_json=bool(args.json))
+
+
+def cmd_sync(paths: Paths, args: argparse.Namespace) -> int:
+    enabled = load_manifest(paths.manifest)
+    plan = build_plan(paths, enabled, prune=bool(args.prune))
+
+    missing_vendor = [f for f in plan.findings if f.status is Status.MISSING_VENDOR_SKILL]
+    conflicts = [f for f in plan.findings if f.status is Status.CONFLICT_REAL_DIR]
+    extras_unpruned = (
+        []
+        if args.prune
+        else [f for f in plan.findings if f.status is Status.EXTRA_PSTACK_LINK]
+    )
+
+    for finding in missing_vendor:
+        print(f"[MISSING_VENDOR_SKILL] {finding.scope}/{finding.name}: {finding.detail}")
+    for finding in conflicts:
+        print(f"[CONFLICT_REAL_DIR] {finding.scope}/{finding.name}: {finding.detail}")
+    for finding in extras_unpruned:
+        print(f"[EXTRA_PSTACK_LINK] {finding.scope}/{finding.name}: {finding.detail} (pass --prune to remove)")
+
+    if not plan.actions:
+        if not missing_vendor and not conflicts:
+            print("Already in sync (0 changes).")
+        return 1 if _has_sync_blockers(plan) else 0
+
+    prefix = "[dry-run] " if args.dry_run else ""
+    for action in plan.actions:
+        if action.op is ActionOp.LINK:
+            print(f"{prefix}LINK {action.path} -> {action.target} ({action.reason})")
+        elif action.op is ActionOp.UNLINK:
+            print(f"{prefix}UNLINK {action.path} ({action.reason})")
+        elif action.op is ActionOp.SKIP_CONFLICT:
+            print(f"{prefix}SKIP_CONFLICT {action.path} ({action.reason})")
+
+    if args.dry_run:
+        mutable_count = sum(1 for a in plan.actions if a.op is not ActionOp.SKIP_CONFLICT)
+        print(f"Dry run complete: {mutable_count} change(s) planned, 0 applied.")
+        return 1 if _has_sync_blockers(plan) else 0
+
+    applied = apply_actions(plan.actions)
+    print(f"Sync complete: {applied} change(s) applied.")
+    return 1 if _has_sync_blockers(plan) else 0
+
+
+def _run_git(cmd: list[str], cwd: Path | None = None) -> str:
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()
+        raise SkillsSyncError(f"Command failed ({' '.join(cmd)}): {err}")
+    return proc.stdout
+
+
+def _validate_staged_pstack(staged_dir: Path) -> int:
+    skills_dir = staged_dir / "skills"
+    if not skills_dir.is_dir():
+        raise SkillsSyncError(f"Invalid pstack checkout: missing {skills_dir}")
+    valid_skills = [
+        entry
+        for entry in skills_dir.iterdir()
+        if entry.is_dir() and (entry / "SKILL.md").is_file()
+    ]
+    if not valid_skills:
+        raise SkillsSyncError(f"Invalid pstack checkout: no skills with SKILL.md in {skills_dir}")
+    return len(valid_skills)
+
+
+def cmd_update(paths: Paths, args: argparse.Namespace) -> int:
+    repo_url: str = args.repo_url
+    old_commit = read_source_commit(paths.vendor_dir)
+
+    if args.dry_run:
+        output = _run_git(["git", "ls-remote", repo_url, "HEAD"]).strip()
+        if not output:
+            raise SkillsSyncError(f"git ls-remote returned no HEAD for {repo_url}")
+        remote_commit = output.splitlines()[0].split()[0]
+        if old_commit == remote_commit:
+            print(f"Up to date at {remote_commit} ({repo_url}).")
+        else:
+            print(
+                f"Update available for {repo_url}: "
+                f"{old_commit or 'none'} -> {remote_commit}"
+            )
+        return 0
+
+    parent = paths.vendor_dir.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    pid = os.getpid()
+    clone_dir = parent / f".pstack.clone-{pid}"
+    tmp_dir = parent / f".pstack.tmp-{pid}"
+    bak_dir = parent / f".pstack.bak-{pid}"
+
+    for stale in (clone_dir, tmp_dir, bak_dir):
+        if stale.is_symlink():
+            stale.unlink()
+        elif stale.exists():
+            shutil.rmtree(stale)
+
+    try:
+        clone_cmd = ["git", "clone", "--depth", "1", "--no-checkout"]
+        if not repo_url.startswith("file://"):
+            clone_cmd.append("--filter=blob:none")
+        clone_cmd.extend([repo_url, str(clone_dir)])
+        _run_git(clone_cmd)
+        _run_git(["git", "sparse-checkout", "init", "--cone"], cwd=clone_dir)
+        _run_git(["git", "sparse-checkout", "set", "pstack"], cwd=clone_dir)
+        _run_git(["git", "checkout"], cwd=clone_dir)
+        new_commit = _run_git(["git", "rev-parse", "HEAD"], cwd=clone_dir).strip()
+
+        pstack_src = clone_dir / "pstack"
+        if not pstack_src.is_dir():
+            raise SkillsSyncError(f"Repository {repo_url} does not contain pstack/ directory")
+
+        shutil.move(str(pstack_src), str(tmp_dir))
+        skill_count = _validate_staged_pstack(tmp_dir)
+        (tmp_dir / ".source-commit").write_text(f"{new_commit}\n", encoding="utf-8")
+    except Exception:
+        for leftover in (clone_dir, tmp_dir):
+            if leftover.exists():
+                shutil.rmtree(leftover, ignore_errors=True)
+        raise
+    finally:
+        if clone_dir.exists():
+            shutil.rmtree(clone_dir, ignore_errors=True)
+
+    had_existing = paths.vendor_dir.exists() or paths.vendor_dir.is_symlink()
+    try:
+        if had_existing:
+            os.rename(paths.vendor_dir, bak_dir)
+        os.rename(tmp_dir, paths.vendor_dir)
+    except Exception:
+        if (bak_dir.exists() or bak_dir.is_symlink()) and not (
+            paths.vendor_dir.exists() or paths.vendor_dir.is_symlink()
+        ):
+            os.rename(bak_dir, paths.vendor_dir)
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    else:
+        if bak_dir.is_symlink():
+            bak_dir.unlink()
+        elif bak_dir.exists():
+            shutil.rmtree(bak_dir)
+
+    print(
+        f"Updated vendor pstack ({skill_count} skills): "
+        f"{old_commit or 'none'} -> {new_commit}"
+    )
+
+    enabled = load_manifest(paths.manifest)
+    plan = build_plan(paths, enabled, prune=False)
+    return print_check_report(paths, enabled, plan, as_json=False)
+
+
+def _add_path_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--home",
+        default=argparse.SUPPRESS,
+        help="Override base home directory (or set SKILLS_SYNC_HOME).",
+    )
+    parser.add_argument(
+        "--agents-dir",
+        default=argparse.SUPPRESS,
+        help="Override agents skills directory (default: ~/.agents/skills).",
+    )
+    parser.add_argument(
+        "--claude-dir",
+        default=argparse.SUPPRESS,
+        help="Override Claude skills symlink path (default: ~/.claude/skills).",
+    )
+    parser.add_argument(
+        "--codex-dir",
+        default=argparse.SUPPRESS,
+        help="Override Codex skills directory (default: ~/.codex/skills).",
+    )
+    parser.add_argument(
+        "--vendor-dir",
+        default=argparse.SUPPRESS,
+        help="Override vendored pstack directory (default: ~/.agents/vendor/pstack).",
+    )
+    parser.add_argument(
+        "--manifest",
+        default=argparse.SUPPRESS,
+        help="Override enabled skills manifest (default: ~/.agents/vendor/pstack-enabled.txt).",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="skills-sync",
+        description="Audit, sync, and update vendored pstack skills across agents/Claude/Codex.",
+    )
+    _add_path_args(parser)
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    p_check = subparsers.add_parser("check", help="Read-only health check across all skill dirs.")
+    _add_path_args(p_check)
+    p_check.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    p_sync = subparsers.add_parser("sync", help="Reconcile pstack symlinks with manifest.")
+    _add_path_args(p_sync)
+    p_sync.add_argument("--dry-run", action="store_true", help="Preview changes without modifying disk.")
+    p_sync.add_argument("--prune", action="store_true", help="Remove extra pstack symlinks not in manifest.")
+
+    p_update = subparsers.add_parser("update", help="Update vendored pstack checkout from git.")
+    _add_path_args(p_update)
+    p_update.add_argument("--dry-run", action="store_true", help="Check remote HEAD without mutating disk.")
+    p_update.add_argument(
+        "--repo-url",
+        default=DEFAULT_REPO_URL,
+        help=f"Git repository URL (default: {DEFAULT_REPO_URL}).",
+    )
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    paths = resolve_paths(args)
+
+    try:
+        if args.command == "check":
+            return cmd_check(paths, args)
+        if args.command == "sync":
+            return cmd_sync(paths, args)
+        if args.command == "update":
+            return cmd_update(paths, args)
+        raise SkillsSyncError(f"Unknown command: {args.command}")
+    except SkillsSyncError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

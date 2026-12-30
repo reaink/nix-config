@@ -1,116 +1,31 @@
-## Change Tiering (default; no need to ask)
+## Change Tiering & Authorization
 
-Match process weight to risk. Never apply the full pipeline to everything.
+Match process weight to risk; never bundle unrelated tiers (ship low-risk config separately from code):
 
-- **Config-level** (keywords, thresholds, quotas, time windows, toggles, frequencies, env vars, copy numbers): main session edits and deploys directly, then confirms the production config took effect. No agents, tests, or review. Exempt from the delegation rule.
-- **Display-level** (ordering, folding, copy, styling, render position): one implementation agent + lightweight check (re-render for frontend, relevant tests for backend). No review round.
-- **Logic-level** (new features, scheduling, schema/migrations, decision rules, concurrency, security): implement → independent review → fix → deploy → verify — **only if important and genuinely risky**. Simple, low-risk, glance-verifiable logic changes are handled as display-level.
-- **In every tier, agents never** `git push`, deploy to production, delete data, send external messages, or change schemas — they return to the main session for the human gate. Config-level deploys by the main session are pre-approved.
-- **Never bundle tiers.** Split a mixed request: ship the config part immediately, route the code part separately.
-- Before reporting "not deployed", check production state. Report progress proactively when an agent runs >10 min.
-
-## Testing & Review Economy
-
-- Write tests **only** for core decision rules, data-integrity paths, concurrency, security, schema/migrations, external contracts.
-- Simple code (glue, CRUD, mappings, formatting, config plumbing) gets **zero** tests — deliberate; never report it as a gap.
-- Simple changes: implement + targeted spot check is the whole process. No review round, no regression sweep.
-- Subjective/generative work (copy, naming, UI wording, option choice) never enters a review loop.
+- **Trivial / low-risk config (main session):** trivial one-line edits, conversational answers, and reversible config changes (keywords, copy numbers, thresholds, windows, toggles) with **no** secret, security, billing, capacity, or data-integrity impact. Main session edits directly with targeted verification (exempt from delegation).
+- **Standard implementation (Display-level, ordinary features, low-risk logic):** one Claude Opus implementation subagent + lightweight targeted check (tests only per `Scope and Testing`). No separate review round or regression sweep.
+- **High-risk logic** (auth, secrets, scheduling, schema/migrations, core decision rules, concurrency, security, production-critical paths): implement → fresh independent Claude Opus review → fix → verify. Subjective copy/naming never enters a review loop.
+- **Standing deploy authorization (main session only):** may deploy reversible low-risk config changes to the known target without asking, provided they have no secret, security, billing, capacity, or data-integrity impact. This does **not** include `git push`. Everything else requires explicit human authorization. Dispatched agents never push, deploy, delete data, send external messages, or change schemas.
+- Check production state before reporting "not deployed"; report proactively if an agent runs >10 min.
 
 ## Model Division of Labor (hard rule)
 
-- **Main session: architecture & orchestration only** — design, decomposition, dispatch, final lightweight acceptance. It does not write implementation code, apply fixes, or do detailed reviews.
-- **Execution → Claude Opus subagents** (Agent `model: "opus"`; in Orca, `orchestration worker-start --agent claude`). Do not route implementation to Codex.
-- **Review → a fresh Claude Opus subagent** that shares no context with the implementer (never `fork`, never the implementer itself). Independence comes from a clean context and a claims-only brief.
-- **Workflow scripts:** every `agent()` call MUST pass `model: 'opus'` — omitting it inherits the main-session model. Parallel implementation/fix stages use `isolation: 'worktree'` unless their file leases are disjoint.
-- **No silent fallback:** if delegation is unavailable, tell the user before doing execution/review in the main session. Trivial one-line edits and conversational answers are exempt.
+- **Role exemption (critical):** If you were dispatched with a task brief, you are the executor or reviewer — do the work directly and do not re-delegate. The main-session rules below apply only to the top-level orchestrating session.
+- **Main session:** architecture, decomposition, dispatch, and lightweight acceptance only — no implementation code, fixes, or detailed reviews (exempt: trivial/low-risk config above).
+- **Execution:** Claude Opus subagents (`model: "opus"`, or Orca `orchestration worker-start --agent claude`). Do not route implementation to Codex.
+- **Review:** a fresh Claude Opus subagent with no shared implementer context (never `fork` or the implementer) given a claims-only brief.
+- **Workflow scripts:** every `agent()` call must pass `model: 'opus'`; parallel writers use `isolation: 'worktree'` unless file leases are disjoint.
+- **No silent fallback:** if delegation is unavailable, inform the user before executing or reviewing in the main session.
 
-## Scope Discipline (core functionality only)
+## Paid Product & API Calls (highest priority)
 
-- Build only what was asked. No explanatory fine print, definitions, algorithm notes, source labels, "confidence/approximate" copy, or decorative modules unless requested — the client once marked a dozen such additions for removal in one pass.
-- Test: if this text/control were removed, could the user still complete the task? If yes, don't add it. Value-adding explanations go in a glossary ⓘ, not on the page.
-- Drop copy that repeats what the layout shows, but keep necessary form labels and accessible names (`aria-label`, Flutter `Semantics`/`tooltip`).
-- Carry this rule into agent briefs.
+Applies to external usage-billed product/API calls (LLM APIs under test, search, vision, speech — not ordinary coding-agent subagent dispatch):
 
-## Paid Calls & Budgets (highest priority)
+- Report expected budget in ¥ before any real-model acceptance run and wait for approval. Standing exception: without approval, you may run offline/fake suites plus at most one minimal targeted probe (state its cost).
+- At most one full end-to-end run per round as final gate; stop and report on failure (never auto-rerun or write unbounded "repeat until green").
+- Use dedicated test keys in rigs, never production keys. State a ¥/token stop cap in every paid-run dispatch and report actual spend each round.
 
-Background: 45 real-model rig runs in one day (~1.6M tokens each) drained the DeepSeek balance and production failed with 402.
+## Orchestration (high-risk logic only; main session only)
 
-- Any acceptance run on a real model: report the budget first (runs × cost per run, in ¥) and run only after the user approves. Without approval: offline suites + `e2e.test_safety` + at most one targeted scenario (state its cost in the response).
-- At most one full end-to-end run per round, as the final gate. On failure, stop and report — no auto-rerun.
-- Rigs use a dedicated test key, never the production key (rig refuses if `.e2e_key` equals production `OPENAI_API_KEY`).
-- Every dispatch spec states the token/¥ budget and "stop and report if exceeded". Never write unbounded wording like "repeat until green".
-- Default verification = offline cases + unit tests with fake clients + observing real production rounds in logs. Full runs only for work that is itself a full task (e.g. labeling), budget reported first.
-- Main session included: at most one minimal call to probe an endpoint, and say so. Rig reports convert cost to ¥ (`manifest.monetaryCost` non-empty); report actual spend each round.
-- Applies to every usage-billed service (models, search, vision, speech).
-
----
-
-## Orchestration (logic-level only; main session only)
-
-Orchestration cost scales with **cross-cutting surfaces and unverified claims**, not lines of code.
-
-### Before starting
-
-1. **An existing skill matches?** Run it directly; skip this section.
-2. **Surface gate:** >6 src modules touched, or a public signature/config key/schema used by >3 modules changes → **must split batches**. A set of homogeneous files getting the same change counts as one module.
-3. **Parallel first (default recipe):** decompose into independent slices and run them concurrently — one Opus implementer per slice (several Agent calls in one message, Orca workers, or a Workflow `pipeline()`), each reviewed by a fresh Opus reviewer as soon as it finishes, then production-side verification. Serialize only the slices that fail the Concurrency checks below. Read-only evidence paths always fan out in parallel. Escalate in order: more parallelism → stronger model/effort → more tokens.
-
-### Batch splitting
-
-- Split by cross-cutting point, not by feature. First a **pure-refactor** batch that funnels the cross-cutting surface into one entry point (all existing tests pass unchanged, locked by a golden test), then the feature batch. Reversing this doubles review rounds.
-- Before dispatch, save a mechanically generated surface inventory (`git diff --name-only <base>`, `grep -rl "<symbol|key>" src/`, `git diff --stat -- <schema dir>`). Review rounds only tick items on it; a needed new surface means the gate was missed → stop and split, don't add rounds.
-
-### Delegation contract
-
-- Every task: objective with a decidable completion condition + allowed-path whitelist and explicit don'ts + exact output format.
-- Write tasks also: trusted/untrusted sources, self-run acceptance commands, and a numeric scale (single check: 1 agent, 3–10 calls; two paths: 2 agents, 10–15; broad research: 3–5 agents, 15–30).
-- Read-only investigation output must carry anchors (`file:line` or command + output excerpt); unanchored conclusions are unverified.
-- Prompts are self-contained. Never "based on your findings…" — never delegate understanding. The main session does all splitting; subagents cannot orchestrate.
-- Always set `name`; iterate via `SendMessage` rather than respawning. Background by default; pass `run_in_background: false` when the next step needs the result.
-- Need a parseable result → `schema` or JSON saved to disk; "please output JSON" doesn't count.
-- 2–5 read-only paths → multiple Agent calls in one message, not a Workflow. Write a Workflow only when ≥2 hold: ≥3 dependent stages, schema validation, checkpoint resume, ≥8 items. Use `pipeline()` unless downstream truly needs all results (`parallel()`).
-- Agents never wait or poll for other agents; resolve dependencies by ordering at the orchestration layer. Stop off-track agents with `TaskStop`.
-- Return ≤20 points / ≤50 lines (except consistency-writing tasks). Pass identifiers (paths, queries, links), not pasted bodies. No timestamps, UUIDs, or unsorted JSON in prompt prefixes (cache).
-- Estimate agents × calls before dispatch; if cost exceeds the task's value, cut the setup.
-- Context is a hard limit: compress proactively (keep decisions, open bugs, impl details; drop tool noise) and keep the plan in an external file.
-- Don't run multi-proposal bidding with judges by default; let the user pick via a human gate.
-
-### Verification
-
-- **Verifiers get only the claims list + current repo state**, never the implementer's reasoning. Never use `subagent_type: "fork"` for verify/review. Use only agent types listed in the system-reminder.
-- Self-reports are pointers, not evidence. Always verify:
-  - *Tests pass* → rerun; compare `pytest --collect-only -q` count to baseline (not `grep -c "def test_"` — parametrize breaks it).
-  - *File written* → md5 baseline before, recompute after; empty `git diff --stat` = not done.
-  - *Deployed* → fetch the production artifact fingerprint, not the script's exit code.
-  - *Production recovered* → data-side facts (row-count delta, `max(timestamp)`, per-dimension counts), not log wording.
-  - *Fixed* → needs a repro test that fails first, then passes. No repro = root cause not found.
-- Logic-level acceptance ends with production-side facts, not exit codes.
-- Review contract: PASS/FAIL on this round's diff only, no refactor suggestions. Each finding needs a failure scenario (input/state → wrong output/crash) or it's a non-blocking nit. Output JSON to disk: `{file, line, severity, blocking, failure_scenario}`.
-- **Max 3 rounds.** Later rounds review only the incremental diff + prior-finding fixes; each round states whether it made substantive progress (stop if not); track `new_surface_opened` (>0 → split the batch); round 3 splits findings into *blocks release* (data corruption/crash/security/wrong prod behavior — fix now) and *post-release* (issue/memory).
-- Fixes go back to the original implementer (`SendMessage` / Orca `orchestration send`, findings inlined); re-verification uses a different, fresh agent. Same defect fails on the 2nd fix → stop and report state, attempts, and recommendation.
-- Findings in every round mean the batch is too big, not that more rounds are needed. No batch wall-clock limit — converge via the round cap and the blocks-release split.
-
-### Failure & recovery
-
-- Long tasks run in background, log to disk, and append heartbeat lines (`[hh:mm] step N done`). Heartbeating agent silent 5 min → dead; non-heartbeating agent silent 15 min → kill and restart. A single long tool call (pipeline run, full test suite) is not silence. Monitor greps must include failure signatures.
-- Checkpoint with git: `git add <leased paths> && git commit -m "wip(<task>): step N"`, squash at batch end — but no wip commits while parallel writers exist (`git add -A` grabs their work; a moving HEAD breaks deploy fingerprints). Track state in `.agent-runs/<batch>/<task>.json`; an agent's first step is to read it and resume from N+1.
-- Idempotence: steps overwrite deterministically (no append steps); each step has a checkable done-criterion and is skipped if met; conclusions count only once saved to disk. Side-effect nodes (deploy, message, DB write, push): save idempotency key → execute → save result. Auto-retry only pure read/compute nodes.
-- Upstream stages save structured files; aggregation is a mechanical merge and can be rerun alone.
-- Deploy fingerprint mismatch → don't redeploy. Use `git status --porcelain` + the actual production artifact to tell "didn't land" from "someone else's work landed"; for the latter roll back to the last known-good commit, abort, report. Rollback skips review.
-- **Human gate** (main session asks the user directly, never via an agent; never auto-approve; user absent → save state to disk and wait): `git push`/force push, production deploy, data/table deletion, external messages, schema changes/migrations, policy violations, low confidence, repeated failure, ambiguous intent. Present diff stat + exact commands + affected surface + rollback.
-
-### Concurrency
-
-- **Parallel is the default.** Run slices concurrently whenever all hold: no file overlap (incl. tests), no shared schema/config keys/migrations, no output dependency, **no shared production resources** (pipeline runs, LLM budget pool, scrape quotas, prod DB writes). Serialize only the conflicting slices, not the whole batch.
-- Production-side steps that add load (runs, workers, containers) still follow Production Server Resource Safety: start them one at a time with a memory/container check between, then let them run concurrently.
-- Hot files (>1500 lines or touched by ≥3 consecutive batches): one holder at a time.
-- Isolation: file leases in the prompt + `.agent-locks/<task>.json` (honor-system unless a PreToolUse hook enforces them — check `grep -n PreToolUse ~/.claude/settings.json`; add one if enforcement is needed), or git worktrees when two batches must touch the same files (run `git worktree prune` first; merge by hand).
-- Before deploy, recompute `git rev-parse HEAD` + hash of `git status --porcelain` against the values recorded at start; abort and report on mismatch.
-- Freeze the field contract before parallel data/render work.
-
-### Defaults
-
-- **Fail closed:** `undefined`/`null`/`0`/`""`/NaN/unknown names never mean "allowed/unlimited/skip".
-- Structural checks and regression guards must be seen failing once (inject a defect) before they count; state their scan scope.
-- Thresholds here (6 modules, 3 rounds, 5/15 min, 1500 lines) are defaults; explain any deviation and record the reason in memory.
-- Environment claims ("this repo is X") need a self-check command (e.g. `git rev-parse --is-inside-work-tree`); don't copy env lines. This file holds rules only; project facts and lessons go in memory.
+- Before any multi-slice or high-risk orchestrated batch (>6 modules, shared signature/config/schema used by >3 modules, or parallel implementer/reviewer workflow), read `~/.claude/orchestration-playbook.md` in full and follow its contracts.
+- Keep the human gate in the main session, fail closed on missing/invalid/unknown inputs, and verify environment claims with commands.

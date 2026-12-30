@@ -59,12 +59,23 @@ class Plan:
 
 
 @dataclass(frozen=True)
+class PublicSourceSpec:
+    source: str
+    skills: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Paths:
     agents_dir: Path
     claude_dir: Path
     codex_dir: Path
     vendor_dir: Path
     manifest: Path
+    public_manifest: Path
+    skill_lock: Path
+    local_rules: Path
+    vault_dir: Path
+    local_update_hook: Path
 
 
 class SkillsSyncError(Exception):
@@ -87,7 +98,55 @@ def resolve_paths(args: argparse.Namespace) -> Paths:
         codex_dir=pick("codex_dir", ".codex/skills"),
         vendor_dir=pick("vendor_dir", ".agents/vendor/pstack"),
         manifest=pick("manifest", ".agents/vendor/pstack-enabled.txt"),
+        public_manifest=pick("public_manifest", ".agents/vendor/public-skills.txt"),
+        skill_lock=pick("skill_lock", ".agents/.skill-lock.json"),
+        local_rules=base_home / ".agents/local-rules.md",
+        vault_dir=base_home / ".agents/skills-vault",
+        local_update_hook=base_home / ".local/bin/skills-local-update",
     )
+
+
+def load_public_manifest(manifest_path: Path) -> tuple[PublicSourceSpec, ...]:
+    if not manifest_path.is_file():
+        return ()
+
+    specs: list[PublicSourceSpec] = []
+    for lineno, raw_line in enumerate(manifest_path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise SkillsSyncError(
+                f"Invalid public-skills entry at {manifest_path}:{lineno}: expected '<source> <skill1,skill2>'"
+            )
+        source, skills_csv = parts[0].strip(), parts[1].strip()
+        skills: list[str] = []
+        seen: set[str] = set()
+        for raw_name in skills_csv.split(","):
+            name = raw_name.strip()
+            if not name:
+                continue
+            if "/" in name or "\\" in name or name in {".", ".."}:
+                raise SkillsSyncError(f"Invalid skill name {name!r} in {manifest_path}:{lineno}")
+            if name not in seen:
+                seen.add(name)
+                skills.append(name)
+        if not skills:
+            raise SkillsSyncError(f"No skills listed for {source!r} at {manifest_path}:{lineno}")
+        specs.append(PublicSourceSpec(source=source, skills=tuple(skills)))
+    return tuple(specs)
+
+
+def load_skill_lock(lock_path: Path) -> dict[str, dict]:
+    if not lock_path.is_file():
+        return {}
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SkillsSyncError(f"Invalid JSON in {lock_path}: {exc}") from exc
+    skills = data.get("skills", {})
+    return skills if isinstance(skills, dict) else {}
 
 
 def load_manifest(manifest_path: Path) -> tuple[str, ...]:
@@ -572,7 +631,170 @@ def _validate_staged_pstack(staged_dir: Path) -> int:
     return len(valid_skills)
 
 
-def cmd_update(paths: Paths, args: argparse.Namespace) -> int:
+def _run_external(cmd: list[str], dry_run: bool = False) -> int:
+    if dry_run:
+        print(f"[dry-run] {' '.join(cmd)}")
+        return 0
+    proc = subprocess.run(cmd, check=False)
+    return proc.returncode
+
+
+def _count_skill_dirs(directory: Path, ignore_containers: frozenset[str] = frozenset()) -> int:
+    if not directory.is_dir():
+        return 0
+    total = 0
+    for entry in directory.iterdir():
+        if entry.name.startswith("."):
+            continue
+        if entry.name in ignore_containers and not entry.is_symlink() and entry.is_dir():
+            continue
+        if (entry / "SKILL.md").is_file():
+            total += 1
+    return total
+
+
+def cmd_status(paths: Paths, args: argparse.Namespace) -> int:
+    enabled = load_manifest(paths.manifest) if paths.manifest.is_file() else ()
+    plan = build_plan(paths, enabled, prune=False) if enabled else Plan(findings=(), actions=())
+    issues = _non_ok_findings(plan)
+    pstack_commit = read_source_commit(paths.vendor_dir)
+
+    public_specs = load_public_manifest(paths.public_manifest)
+    lock_skills = load_skill_lock(paths.skill_lock)
+
+    public_sources: list[dict] = []
+    missing_public_total = 0
+    for spec in public_specs:
+        installed = [s for s in spec.skills if (paths.agents_dir / s / "SKILL.md").is_file()]
+        missing = [s for s in spec.skills if s not in installed]
+        missing_public_total += len(missing)
+
+        versions: set[str] = set()
+        updated_dates: list[str] = []
+        for s in spec.skills:
+            meta = lock_skills.get(s, {})
+            commit = meta.get("commit")
+            digest = meta.get("wellKnownDigest")
+            if commit:
+                versions.add(str(commit)[:12])
+            elif digest:
+                versions.add(str(digest).removeprefix("sha256:")[:12])
+            if meta.get("updatedAt"):
+                updated_dates.append(str(meta["updatedAt"])[:10])
+
+        public_sources.append(
+            {
+                "source": spec.source,
+                "declared": len(spec.skills),
+                "installed": len(installed),
+                "missing": missing,
+                "versions": sorted(versions),
+                "latest_update": max(updated_dates) if updated_dates else None,
+            }
+        )
+
+    vault_count = _count_skill_dirs(paths.vault_dir)
+    agents_count = _count_skill_dirs(paths.agents_dir, IGNORED_AGENT_CONTAINERS)
+    codex_count = _count_skill_dirs(paths.codex_dir)
+    local_rules_present = paths.local_rules.is_file()
+    local_hook_present = paths.local_update_hook.is_file() and os.access(paths.local_update_hook, os.X_OK)
+
+    payload = {
+        "ok": len(issues) == 0 and missing_public_total == 0,
+        "counts": {
+            "agents_skills": agents_count,
+            "codex_skills": codex_count,
+            "vault_skills": vault_count,
+        },
+        "pstack": {
+            "commit": pstack_commit,
+            "enabled_count": len(enabled),
+            "issues_count": len(issues),
+        },
+        "public_sources": public_sources,
+        "local": {
+            "local_rules_present": local_rules_present,
+            "local_update_hook_present": local_hook_present,
+        },
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+        return 0 if payload["ok"] else 1
+
+    print(
+        f"Skills inventory: agents={agents_count}, codex={codex_count}, vault={vault_count} "
+        f"| local-rules={'yes' if local_rules_present else 'no'} "
+        f"| local-hook={'yes' if local_hook_present else 'no'}"
+    )
+    print(
+        f"  [pstack] commit={(pstack_commit[:12] if pstack_commit else 'none')} "
+        f"| enabled={len(enabled)} | check={'OK' if not issues else f'{len(issues)} issue(s)'}"
+    )
+    for src in public_sources:
+        ver = ",".join(src["versions"]) if src["versions"] else "untracked"
+        upd = src["latest_update"] or "-"
+        miss_note = f" | missing={','.join(src['missing'])}" if src["missing"] else ""
+        print(
+            f"  [public] {src['source']}: {src['installed']}/{src['declared']} installed "
+            f"| ver={ver} | updated={upd}{miss_note}"
+        )
+    if not public_sources:
+        print(f"  [public] manifest not found or empty ({paths.public_manifest})")
+
+    return 0 if payload["ok"] else 1
+
+
+def cmd_bootstrap(paths: Paths, args: argparse.Namespace) -> int:
+    rc = 0
+    if not args.skip_pstack:
+        if not (paths.vendor_dir / "skills").is_dir():
+            if args.dry_run:
+                print(f"[dry-run] clone pstack from {args.repo_url} into {paths.vendor_dir}")
+            else:
+                upd_ns = argparse.Namespace(dry_run=False, repo_url=args.repo_url, all=False, with_local_hook=False)
+                # Clone vendor without failing on missing links yet.
+                old_rc = _update_pstack_vendor(paths, upd_ns)
+                if old_rc != 0:
+                    return old_rc
+        if paths.manifest.is_file():
+            if args.dry_run and not (paths.vendor_dir / "skills").is_dir():
+                enabled = load_manifest(paths.manifest)
+                print(f"[dry-run] sync {len(enabled)} pstack skills after vendor clone")
+            else:
+                sync_ns = argparse.Namespace(dry_run=args.dry_run, prune=False)
+                sync_rc = cmd_sync(paths, sync_ns)
+                if sync_rc != 0:
+                    rc = sync_rc
+
+    if not args.skip_public:
+        specs = load_public_manifest(paths.public_manifest)
+        if not specs:
+            print(f"No public skills manifest entries at {paths.public_manifest}; skipping public bootstrap.")
+        else:
+            missing_any = False
+            for spec in specs:
+                missing = [s for s in spec.skills if not (paths.agents_dir / s / "SKILL.md").is_file()]
+                if not missing:
+                    print(f"Public source {spec.source}: all {len(spec.skills)} skill(s) already installed.")
+                    continue
+                missing_any = True
+                cmd = ["npx", "--yes", "skills", "add", spec.source, "-g", "-s", *missing, "-y", "--no-telemetry"]
+                step_rc = _run_external(cmd, dry_run=args.dry_run)
+                if step_rc != 0:
+                    rc = step_rc
+            if not missing_any:
+                print("All declared public skills are already present.")
+
+    if not args.dry_run and paths.manifest.is_file():
+        chk_rc = cmd_check(paths, argparse.Namespace(json=False))
+        if chk_rc != 0:
+            rc = chk_rc
+    return rc
+
+
+def _update_pstack_vendor(paths: Paths, args: argparse.Namespace) -> int:
+    """Update vendored pstack checkout without running post-check."""
     repo_url: str = args.repo_url
     old_commit = read_source_commit(paths.vendor_dir)
 
@@ -653,10 +875,39 @@ def cmd_update(paths: Paths, args: argparse.Namespace) -> int:
         f"Updated vendor pstack ({skill_count} skills): "
         f"{old_commit or 'none'} -> {new_commit}"
     )
+    return 0
 
-    enabled = load_manifest(paths.manifest)
-    plan = build_plan(paths, enabled, prune=False)
-    return print_check_report(paths, enabled, plan, as_json=False)
+
+def cmd_update_all(paths: Paths, args: argparse.Namespace) -> int:
+    rc = _update_pstack_vendor(paths, args)
+    if rc != 0:
+        return rc
+
+    if args.all:
+        npx_cmd = (
+            ["npx", "--yes", "skills", "check", "-g"]
+            if args.dry_run
+            else ["npx", "--yes", "skills", "update", "-g", "-y"]
+        )
+        npx_rc = _run_external(npx_cmd, dry_run=False)
+        if npx_rc != 0:
+            rc = npx_rc
+
+    if args.with_local_hook:
+        if paths.local_update_hook.is_file() and os.access(paths.local_update_hook, os.X_OK):
+            hook_rc = _run_external([str(paths.local_update_hook)], dry_run=args.dry_run)
+            if hook_rc != 0:
+                rc = hook_rc
+        else:
+            print(f"Local update hook not found ({paths.local_update_hook}); skipped.")
+
+    if not args.dry_run and paths.manifest.is_file():
+        enabled = load_manifest(paths.manifest)
+        plan = build_plan(paths, enabled, prune=False)
+        chk_rc = print_check_report(paths, enabled, plan, as_json=False)
+        if chk_rc != 0:
+            rc = chk_rc
+    return rc
 
 
 def _add_path_args(parser: argparse.ArgumentParser) -> None:
@@ -690,12 +941,22 @@ def _add_path_args(parser: argparse.ArgumentParser) -> None:
         default=argparse.SUPPRESS,
         help="Override enabled skills manifest (default: ~/.agents/vendor/pstack-enabled.txt).",
     )
+    parser.add_argument(
+        "--public-manifest",
+        default=argparse.SUPPRESS,
+        help="Override public skills manifest (default: ~/.agents/vendor/public-skills.txt).",
+    )
+    parser.add_argument(
+        "--skill-lock",
+        default=argparse.SUPPRESS,
+        help="Override npx skills lock file (default: ~/.agents/.skill-lock.json).",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skills-sync",
-        description="Audit, sync, and update vendored pstack skills across agents/Claude/Codex.",
+        description="Audit, sync, bootstrap, and update skills across agents/Claude/Codex.",
     )
     _add_path_args(parser)
 
@@ -705,14 +966,38 @@ def build_parser() -> argparse.ArgumentParser:
     _add_path_args(p_check)
     p_check.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
+    p_status = subparsers.add_parser("status", help="Show version/commit inventory across all skill sources.")
+    _add_path_args(p_status)
+    p_status.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
     p_sync = subparsers.add_parser("sync", help="Reconcile pstack symlinks with manifest.")
     _add_path_args(p_sync)
     p_sync.add_argument("--dry-run", action="store_true", help="Preview changes without modifying disk.")
     p_sync.add_argument("--prune", action="store_true", help="Remove extra pstack symlinks not in manifest.")
 
-    p_update = subparsers.add_parser("update", help="Update vendored pstack checkout from git.")
+    p_bootstrap = subparsers.add_parser(
+        "bootstrap",
+        help="Idempotently install missing pstack and public skills on a new machine.",
+    )
+    _add_path_args(p_bootstrap)
+    p_bootstrap.add_argument("--dry-run", action="store_true", help="Preview bootstrap actions without mutating disk.")
+    p_bootstrap.add_argument("--skip-pstack", action="store_true", help="Skip cloning/syncing vendored pstack.")
+    p_bootstrap.add_argument("--skip-public", action="store_true", help="Skip installing public skills via npx skills.")
+    p_bootstrap.add_argument(
+        "--repo-url",
+        default=DEFAULT_REPO_URL,
+        help=f"Git repository URL for pstack (default: {DEFAULT_REPO_URL}).",
+    )
+
+    p_update = subparsers.add_parser("update", help="Update vendored pstack (and optionally public/local skills).")
     _add_path_args(p_update)
-    p_update.add_argument("--dry-run", action="store_true", help="Check remote HEAD without mutating disk.")
+    p_update.add_argument("--dry-run", action="store_true", help="Check remote versions without mutating disk.")
+    p_update.add_argument("--all", action="store_true", help="Also check/update public skills via npx skills.")
+    p_update.add_argument(
+        "--with-local-hook",
+        action="store_true",
+        help="Also run ~/.local/bin/skills-local-update if present and executable.",
+    )
     p_update.add_argument(
         "--repo-url",
         default=DEFAULT_REPO_URL,
@@ -730,10 +1015,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             return cmd_check(paths, args)
+        if args.command == "status":
+            return cmd_status(paths, args)
         if args.command == "sync":
             return cmd_sync(paths, args)
+        if args.command == "bootstrap":
+            return cmd_bootstrap(paths, args)
         if args.command == "update":
-            return cmd_update(paths, args)
+            return cmd_update_all(paths, args)
         raise SkillsSyncError(f"Unknown command: {args.command}")
     except SkillsSyncError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

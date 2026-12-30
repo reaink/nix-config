@@ -1,0 +1,8 @@
+# Public external skills installed globally via `npx skills`.
+# Format: <source> <skill1,skill2,...>
+# Run `skills-sync bootstrap` on a new machine, or `skills-sync update --all` to upgrade.
+
+mattpocock/skills code-review,codebase-design,diagnosing-bugs,research,resolving-merge-conflicts,tdd
+GoogleChrome/modern-web-guidance modern-web-guidance
+vercel-labs/agent-skills vercel-react-best-practices
+https://open.feishu.cn lark-doc,lark-drive,lark-im,lark-shared,lark-sheets,lark-wiki

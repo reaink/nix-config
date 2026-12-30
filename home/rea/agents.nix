@@ -66,5 +66,6 @@ in
       executable = true;
     };
     ".agents/vendor/pstack-enabled.txt".source = ./agents/pstack-enabled.txt;
+    ".agents/vendor/public-skills.txt".source = ./agents/public-skills.txt;
   };
 }
